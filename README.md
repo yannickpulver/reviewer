@@ -117,6 +117,10 @@ the project with read-only tools (`Read`, `Grep`, `Glob`), starting with
 project's way gets a **Convention** finding that names the file showing how
 it's done. The checkout can be on any branch.
 
+Claude also judges the project's stage (version, release tags, changelog, store
+metadata) and shows it under the review. Backward compatibility, like old
+cached data or old app versions, only counts once the product is released.
+
 ### Reviewing a queue
 
 `reviewer --queue` (or `a` in the picker) opens every open PR/MR that requests

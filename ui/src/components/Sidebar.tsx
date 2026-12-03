@@ -152,6 +152,11 @@ export function Sidebar({
 
       <div className="space-y-2 border-b px-2 py-2">
         <ArchitectReviewButton state={architect} onRun={onRunArchitectReview} />
+        {architect.status === "done" && architect.review.stage && (
+          <p className="px-1 text-xs text-muted-foreground" title="Backward compatibility only counts once the product is released">
+            {architect.review.stage}
+          </p>
+        )}
         {architect.status === "done" && architect.review.verdict === "issues" && (
           liveFindings.length === 0 ? (
             <p className="px-1 text-xs text-muted-foreground">All findings handled.</p>

@@ -204,6 +204,8 @@ export interface ArchitectReview {
   verdict: "clean" | "issues";
   summary: string;
   findings: ArchitectFinding[];
+  /** Claude's read on the project's stage; decides whether backward compatibility matters. */
+  stage?: string;
 }
 
 export interface JiraIssue {

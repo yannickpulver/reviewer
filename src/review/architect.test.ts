@@ -131,7 +131,8 @@ describe("architectReview", () => {
   it("lets Claude read the repo, and asks for conventions, when given the checkout", async () => {
     const diff = parseUnifiedDiff(DIFF);
     let seen: { args: string[]; input?: string; cwd?: string } = { args: [] };
-    const run: Runner = async (_cmd, args, input, opts) => {
+    const run: Runner = async (cmd, args, input, opts) => {
+      if (cmd === "git") return { stdout: "v0.2.0\nv0.1.0\n", stderr: "" };
       seen = { args, input, cwd: opts?.cwd };
       return {
         stdout: JSON.stringify({
@@ -147,6 +148,25 @@ describe("architectReview", () => {
     expect(seen.args).toEqual(expect.arrayContaining(["--allowedTools", "Read,Grep,Glob", "--strict-mcp-config"]));
     expect(seen.input).toContain('"convention"');
     expect(review.findings[0]!.severity).toBe("convention");
+  });
+
+  it("weighs backward compatibility by the project's stage, and returns that stage", async () => {
+    const diff = parseUnifiedDiff(DIFF);
+    let prompt = "";
+    const run: Runner = async (cmd, _args, input) => {
+      if (cmd === "git") return { stdout: "", stderr: "" };
+      prompt = input ?? "";
+      return {
+        stdout: JSON.stringify({
+          result: '{"stage":"In development — version 0.3.0, no tags","verdict":"clean","findings":[]}',
+        }),
+        stderr: "",
+      };
+    };
+    const review = await architectReview(DIFF, diff.files, undefined, "/repo", run);
+    expect(review.stage).toBe("In development — version 0.3.0, no tags");
+    expect(prompt).toContain("Git tags in this checkout: none.");
+    expect(prompt).toContain("In development: don't report these");
   });
 
   it("stays diff-only without a checkout", async () => {
