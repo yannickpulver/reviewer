@@ -23,6 +23,10 @@ export interface PullSummary {
   additions?: number;
   /** Lines removed in the PR/MR, or undefined when the host didn't report it. */
   deletions?: number;
+  /** Source branch. */
+  headRef?: string;
+  /** Target branch; another PR's headRef when this PR is stacked on it. */
+  baseRef?: string;
 }
 
 /** Resolve a Host implementation from a CLI argument (PR/MR number or URL). */
@@ -113,6 +117,34 @@ export async function listOpenPulls(
   return { host, repo, pulls };
 }
 
+/**
+ * Order stacked PRs/MRs bottom-first and keep each stack together: a PR whose
+ * base is another listed PR's head comes right after it. Unrelated PRs keep
+ * their order.
+ */
+export function stackOrder(pulls: PullSummary[]): PullSummary[] {
+  const byHead = new Map(pulls.filter((p) => p.headRef).map((p) => [p.headRef!, p]));
+  const parentOf = (p: PullSummary) => (p.baseRef ? byHead.get(p.baseRef) : undefined);
+  const done = new Set<PullSummary>();
+  const out: PullSummary[] = [];
+  const emit = (p: PullSummary) => {
+    if (done.has(p)) return;
+    done.add(p);
+    out.push(p);
+    for (const child of pulls) if (parentOf(child) === p) emit(child);
+  };
+  for (const p of pulls) {
+    let root = p;
+    const seen = new Set([root]);
+    for (let up = parentOf(root); up && !seen.has(up); up = parentOf(up)) {
+      seen.add(up);
+      root = up;
+    }
+    emit(root);
+  }
+  return out;
+}
+
 /** Bucket rank for the picker: lower sorts first. */
 export function pullRank(p: PullSummary): number {
   if (p.reviewRequestedFromMe) return 0;
@@ -129,7 +161,7 @@ async function listGitHubPulls(repo: string, run: Runner): Promise<PullSummary[]
   const [res, me] = await Promise.all([
     run("gh", [
       "pr", "list", "--repo", repo, "--state", "open",
-      "--json", "number,title,author,isDraft,reviewRequests,assignees,createdAt,additions,deletions",
+      "--json", "number,title,author,isDraft,reviewRequests,assignees,createdAt,additions,deletions,headRefName,baseRefName",
     ]),
     currentLogin("gh", userArgs, run),
   ]);
@@ -143,6 +175,8 @@ async function listGitHubPulls(repo: string, run: Runner): Promise<PullSummary[]
     createdAt: string;
     additions?: number;
     deletions?: number;
+    headRefName?: string;
+    baseRefName?: string;
   }>;
   return raw.map((p) => ({
     id: p.number,
@@ -154,6 +188,8 @@ async function listGitHubPulls(repo: string, run: Runner): Promise<PullSummary[]
     createdAt: p.createdAt,
     additions: p.additions,
     deletions: p.deletions,
+    headRef: p.headRefName,
+    baseRef: p.baseRefName,
   }));
 }
 
@@ -175,6 +211,8 @@ async function listGitLabPulls(repo: string, run: Runner): Promise<PullSummary[]
     draft?: boolean;
     work_in_progress?: boolean;
     created_at: string;
+    source_branch?: string;
+    target_branch?: string;
   }>;
   return raw.map((m) => ({
     id: m.iid,
@@ -184,6 +222,8 @@ async function listGitLabPulls(repo: string, run: Runner): Promise<PullSummary[]
     reviewRequestedFromMe: !!me && (m.reviewers ?? []).some((r) => r.username === me),
     assignedToMe: !!me && (m.assignees ?? []).some((a) => a.username === me),
     createdAt: m.created_at,
+    headRef: m.source_branch,
+    baseRef: m.target_branch,
     ...(stats.get(m.iid) ?? {}),
   }));
 }

@@ -93,6 +93,7 @@ changes** — with an optional overall summary.
 your review on one page. A bar on top lists them. The first one shows up right
 away, and the next ones fetch and group in the background while you review.
 After submitting, **Next review** jumps to the next one still waiting.
+Stacked PRs/MRs come bottom-first, with the ones built on top right after.
 Drafts stay put when you switch between PRs.
 
 ### Refreshing a review
