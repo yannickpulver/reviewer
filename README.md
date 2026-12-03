@@ -117,6 +117,10 @@ the project with read-only tools (`Read`, `Grep`, `Glob`), starting with
 project's way gets a **Convention** finding that names the file showing how
 it's done. The checkout can be on any branch.
 
+Findings, fixes and ticket notes follow a short writing guide taken from the AWL
+`human-writing` skill: they start with what goes wrong for the user, use plain
+words, and keep fixes to one or two sentences.
+
 Claude also judges the project's stage (version, release tags, changelog, store
 metadata) and shows it under the review. Backward compatibility, like old
 cached data or old app versions, only counts once the product is released.

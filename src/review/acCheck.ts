@@ -2,6 +2,7 @@ import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { findTicket, type Ticket } from "../ticket/jira.js";
 import { runCommand, type Runner } from "../util/exec.js";
+import { PLAIN_WRITING } from "./writing.js";
 import type { PullMeta } from "../host/types.js";
 
 /**
@@ -146,7 +147,9 @@ Steps:
 
 Status: "met" | "partial" | "missing" | "later".
 
-Write in the ticket's language. "text": the criterion in a few words. "note": one or two short sentences — what covers it, or what's missing. Add "path" and "line" (new-file line number from the diff) when one place in the diff shows it best.
+Write in the ticket's language. "text": the criterion in a few words, in the ticket's own terms. "note": one or two short sentences: what covers it, or what's missing and what that means for the user. Add "path" and "line" (new-file line number from the diff) when one place in the diff shows it best.
+
+${PLAIN_WRITING}
 
 Output JSON only:
 { "scope": "<one line: what this PR covers and what follows elsewhere>", "summary": "<one line verdict, e.g. '3 of 4 met, dialog text differs'>", "criteria": [{ "text": "...", "status": "...", "note": "...", "path": "...", "line": 0 }] }
