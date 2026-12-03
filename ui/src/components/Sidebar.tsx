@@ -1,3 +1,4 @@
+import { InlineCode } from "./InlineCode";
 import {
   CheckCircle2,
   FileText,
@@ -334,7 +335,7 @@ function FindingRow({
         </span>
       </div>
       <p className={cn("line-clamp-2 text-foreground/90", finding.stale && "line-through")}>
-        {finding.comment}
+        <InlineCode text={finding.comment} />
       </p>
       {finding.stale ? (
         <p className="text-[10px] text-emerald-700">code changed — may be fixed</p>

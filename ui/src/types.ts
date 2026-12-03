@@ -193,7 +193,6 @@ export interface ArchitectFinding {
   line: number;
   severity: ArchitectSeverity;
   comment: string;
-  fix?: string;
   /** Whether path+line was validated against the parsed diff server-side */
   anchored: boolean;
   /** Set on refresh when the line this pointed at is gone — usually because it's fixed. */

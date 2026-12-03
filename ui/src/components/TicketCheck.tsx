@@ -12,6 +12,7 @@ import {
 import type { AcCheck, AcCriterion, AcStatus } from "@/types";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { InlineCode } from "./InlineCode";
 
 export type AcState =
   | { status: "idle" }
@@ -108,11 +109,11 @@ function CheckBody({ check, onJump }: { check: AcCheck; onJump: Props["onJump"] 
         </div>
         {criteria.length > 0 && <StatusBar criteria={criteria} />}
         <p className="text-sm font-medium leading-snug">
-          <Inline text={summary} />
+          <InlineCode text={summary} />
         </p>
         {scope && (
           <p className="line-clamp-2 text-xs text-muted-foreground" title={scope}>
-            <Inline text={scope} />
+            <InlineCode text={scope} />
           </p>
         )}
       </div>
@@ -196,7 +197,7 @@ function Criterion({
         <div className="space-y-1 pb-2.5 pl-[2.625rem] pr-4">
           {c.note && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              <Inline text={c.note} />
+              <InlineCode text={c.note} />
             </p>
           )}
           {jump && (
@@ -211,23 +212,6 @@ function Criterion({
         </div>
       )}
     </li>
-  );
-}
-
-/** Plain text with `backtick` spans rendered as code. */
-function Inline({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(`[^`]+`)/).map((part, i) =>
-        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-          <code key={i} className="rounded bg-muted px-1 py-px font-mono text-[0.9em] text-foreground/80">
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          part
-        ),
-      )}
-    </>
   );
 }
 

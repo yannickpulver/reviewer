@@ -74,17 +74,18 @@ describe("validateFindings", () => {
     expect(validateFindings({}, diff.files)).toEqual([]);
   });
 
-  it("keeps an optional trimmed fix, omitting it when blank", () => {
-    const diff = parseUnifiedDiff(DIFF);
+  it("folds a separate fix from older answers into the comment", () => {
+    const files = parseUnifiedDiff(DIFF).files;
     const out = validateFindings(
       [
-        { path: "a.ts", line: 2, severity: "nit", comment: "hmm", fix: "  do this  " },
+        { path: "a.ts", line: 2, severity: "nit", comment: "Breaks on null.", fix: "  Guard it.  " },
         { path: "a.ts", line: 2, severity: "nit", comment: "hmm2", fix: "   " },
       ],
-      diff.files,
+      files,
     );
-    expect(out[0]!.fix).toBe("do this");
-    expect(out[1]!.fix).toBeUndefined();
+    expect(out[0]!.comment).toBe("Breaks on null. Guard it.");
+    expect(out[1]!.comment).toBe("hmm2");
+    expect(out[0]).not.toHaveProperty("fix");
   });
 });
 
