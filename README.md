@@ -105,6 +105,10 @@ The split into subtasks sets the scope. A `KMP:` subtask only needs the shared
 logic: whatever the UI delivers is **later** and points at the Android/iOS
 subtask. An `Android:` or `iOS:` subtask has to cover every criterion.
 
+Started inside a checkout of the reviewed repo, the check also reads the code
+around the diff. Before it marks a criterion **partly** or **missing**, it looks
+the gap up itself, e.g. which screens open a sheet and which role sees them.
+
 Needs the [Atlassian CLI](https://developer.atlassian.com/cloud/acli/), logged in
 (`acli jira auth login`). Without it the section stays hidden.
 
@@ -115,7 +119,9 @@ of the diff. Started inside a checkout of the reviewed repo, Claude also reads
 the project with read-only tools (`Read`, `Grep`, `Glob`), starting with
 `CLAUDE.md`/`AGENTS.md` and comparable files. Code that doesn't follow the
 project's way gets a **Convention** finding that names the file showing how
-it's done. The checkout can be on any branch.
+it's done. The checkout can be on any branch. Questions about code outside the
+diff (callers, navigation, guards) Claude answers itself instead of asking you
+to check.
 
 Findings, fixes and ticket notes follow a short writing guide taken from the AWL
 `human-writing` skill: they start with what goes wrong for the user, use plain

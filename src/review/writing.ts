@@ -11,3 +11,9 @@ export const PLAIN_WRITING = `Writing style — this matters as much as the cont
 - Leave out words that only add weight or doubt: crucial, key, critical, robust, ensure, leverage, essentially, actually, potentially, "it's important to note", "might potentially". Hedge once, and only when you really are unsure.
 - No dashes gluing two clauses: use a full stop, a comma, "because" or "so". No bold, headings, lists, emoji, praise, "Consider …", or a closing summary.
 - In German: verbs instead of Nominalstil ("Die App prüft …", not "Die Prüfung erfolgt …"), no «, wodurch …» or «, was … ermöglicht» tails, Swiss spelling with "ss" instead of "ß". Developer terms stay English (ViewModel, Merge Request, Use Case).`;
+
+/**
+ * For calls that can read the repo: settle open questions there instead of
+ * passing them on to the reader as "check whether …".
+ */
+export const VERIFY_IN_REPO = `When a point depends on code outside the diff (callers, navigation, guards, existing helpers), look it up before you write it down. Report what you found as a fact and name the file. Never end with a task for the reader like "check whether …" or "make sure …" when you could check it yourself. If the lookup shows there is no problem, drop the point. If there is still a weaker risk (e.g. the guard only comes from navigation), mention it at the lowest level, not as a gap.`;

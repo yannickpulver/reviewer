@@ -1,7 +1,7 @@
 import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { runCommand, type Runner } from "../util/exec.js";
-import { PLAIN_WRITING } from "./writing.js";
+import { PLAIN_WRITING, VERIFY_IN_REPO } from "./writing.js";
 
 export type ArchitectSeverity = "important" | "design" | "convention" | "nit" | "pre-existing";
 
@@ -168,6 +168,7 @@ You can read the repository (Read, Grep, Glob; the working directory is the repo
 - For each new class, screen, endpoint or pattern in the diff, open one to three comparable existing files (same layer, a sibling feature) and compare: layering and where code lives, naming of building blocks (ViewModel, UseCase, Repository, …), dependency injection, state and error handling, existing helpers, base classes or UI components that should have been reused, how tests are written.
 - Report deviations with severity "convention" and name the existing file that shows the project's way. Only clear, consistent conventions count — not one-off differences or your own taste.
 - The checked-out branch may differ from the PR: the diff is the truth for the changed code, the repo shows the conventions. Keep the exploration focused; don't read the whole codebase.
+- ${VERIFY_IN_REPO}
 `;
 
 function tagLine(tags: string[]): string {

@@ -215,7 +215,8 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   }
 
   // The local checkout, when it's the reviewed repo: lets the architect compare
-  // the change with the project's conventions. Looked up once.
+  // the change with the project's conventions, and both the architect and the
+  // AC check look up code outside the diff. Looked up once.
   let repoRoot: Promise<string | null> | null = null;
 
   const launchArchitect = (dt: string, files: DiffFile[]) => {
@@ -238,7 +239,8 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   const launchAcCheck = () => {
     if (state.status !== "ready") throw new Error("Review not ready yet");
     const { meta, files } = state;
-    acPromise = acCheck(meta, diffText, files, reviewOptions.model).catch((err) => {
+    repoRoot ??= reviewedRepoRoot(files).catch(() => null);
+    acPromise = repoRoot.then((root) => acCheck(meta, diffText, files, reviewOptions.model, root ?? undefined)).catch((err) => {
       acPromise = null;
       throw err;
     });

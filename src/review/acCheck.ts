@@ -2,7 +2,8 @@ import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { findTicket, type Ticket } from "../ticket/jira.js";
 import { runCommand, type Runner } from "../util/exec.js";
-import { PLAIN_WRITING } from "./writing.js";
+import { repoArgs } from "./architect.js";
+import { PLAIN_WRITING, VERIFY_IN_REPO } from "./writing.js";
 import type { PullMeta } from "../host/types.js";
 
 /**
@@ -14,6 +15,8 @@ import type { PullMeta } from "../host/types.js";
 export type AcStatus = "met" | "partial" | "missing" | "later";
 
 export interface AcCriterion {
+  /** The criterion's number as the ticket writes it ("AC1", "3", "AK 2.1"), when it has one. */
+  id?: string;
   /** The criterion, short, in the ticket's language. */
   text: string;
   status: AcStatus;
@@ -41,18 +44,22 @@ const STATUSES = new Set<AcStatus>(["met", "partial", "missing", "later"]);
 /**
  * Check the acceptance criteria of the PR/MR's Jira ticket against its diff.
  * Returns null when the PR/MR names no ticket or `acli` can't load it.
- * The ticket is fetched here with `acli`, so the Claude call needs no tools.
+ * The ticket is fetched here with `acli`. With `repoRoot` (a local checkout of
+ * the reviewed repo), Claude may read the repository to settle what the diff
+ * alone can't show, e.g. whether a screen is only reachable for certain roles.
  */
 export async function acCheck(
   meta: Pick<PullMeta, "headRef" | "title" | "description">,
   diffText: string,
   files: DiffFile[],
   model?: string,
+  repoRoot?: string,
   run: Runner = runCommand,
 ): Promise<AcCheck | null> {
   const ticket = await findTicket(meta, run);
   if (!ticket) return null;
-  const { stdout } = await run("claude", claudeArgs(model), buildPrompt(ticket, meta.title, diffText));
+  const args = repoRoot ? repoArgs(model) : claudeArgs(model);
+  const { stdout } = await run("claude", args, buildPrompt(ticket, meta.title, diffText, !!repoRoot), { cwd: repoRoot });
   const env = JSON.parse(stdout) as { result?: unknown; is_error?: boolean };
   if (env.is_error || typeof env.result !== "string") {
     throw new Error(claudeEnvelopeError(env as { result?: string }));
@@ -67,6 +74,7 @@ interface RawCheck {
 }
 
 interface RawCriterion {
+  id?: unknown;
   text?: unknown;
   status?: unknown;
   note?: unknown;
@@ -89,7 +97,9 @@ export function parseAcCheck(raw: unknown, ticket: Ticket, files: DiffFile[]): A
     const c = item as RawCriterion;
     if (typeof c.text !== "string" || !c.text.trim()) continue;
     if (!STATUSES.has(c.status as AcStatus)) continue;
+    const id = acId(c.id);
     const criterion: AcCriterion = {
+      ...(id ? { id } : {}),
       text: c.text.trim(),
       status: c.status as AcStatus,
       note: typeof c.note === "string" ? c.note.trim() : "",
@@ -110,6 +120,12 @@ export function parseAcCheck(raw: unknown, ticket: Ticket, files: DiffFile[]): A
   };
 }
 
+/** A short AC label ("AC1", "3", "AK 2.1"); anything long is a sentence, not a number. */
+function acId(v: unknown): string | undefined {
+  const id = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
+  return id && id.length <= 12 ? id : undefined;
+}
+
 function tally(criteria: AcCriterion[]): string {
   const n = (s: AcStatus) => criteria.filter((c) => c.status === s).length;
   return (["met", "partial", "missing", "later"] as const)
@@ -124,7 +140,15 @@ Description:
 ${i.description || "(empty)"}`;
 }
 
-function buildPrompt(ticket: Ticket, prTitle: string, diffText: string): string {
+const REPO_STEP = `
+You can read the repository (Read, Grep, Glob; the working directory is the repo root). The diff is the truth for the changed code; the checkout may be on another branch.
+Before you mark an AC "partial" or "missing" because something isn't in the diff, look for it in the repo. Typical cases:
+- Access or role rules: find where the screen, sheet or action is opened and which state or role gates that path. A restriction that comes from navigation (only reachable from a screen that only certain roles see) counts as covered. Say so in the note and name the file that gates it.
+- Logic, texts or validation the AC needs that may already exist in shared code, a ViewModel, use case or resource file.
+${VERIFY_IN_REPO}
+`;
+
+function buildPrompt(ticket: Ticket, prTitle: string, diffText: string, withRepo = false): string {
   const parent = ticket.parent
     ? `\n\n${issueBlock("Parent story", ticket.parent)}
 
@@ -144,15 +168,19 @@ Steps:
    - Shared logic only (KMP / shared module / backend), with the UI in other subtasks: an AC is "met" when the logic it needs is there. Parts that only the UI can deliver (screens, dialogs, texts shown, navigation) are "later" — name the subtask that takes them over. Never "missing" just because the UI isn't there.
    - A platform task (Android, iOS, web) or a ticket without such a split: every AC must be covered by this PR, or by shared code that already exists (it may not be in the diff). Mark gaps "missing" or "partial".
 3. Check every AC against the diff. Be concrete: name the function, screen or string that covers it. Exact texts from the ticket (messages, labels) must match — a different wording is "partial".
-
+${withRepo ? REPO_STEP : `
+You only see the diff. When an AC depends on code outside it (who can reach a screen, existing shared logic), say what the diff doesn't show in one sentence. Don't hand the reader a to-do like "check whether …".
+`}
 Status: "met" | "partial" | "missing" | "later".
+
+"id": the criterion's number or label exactly as the ticket writes it ("AC1", "3", "AK 2.1"), also when it's a table's # column. Nested points that are part of a criterion take its number, or their own sub-number when the ticket gives one. Leave "id" out when the ticket doesn't number its criteria; never invent a numbering.
 
 Write in the ticket's language. "text": the criterion in a few words, in the ticket's own terms. "note": one or two short sentences: what covers it, or what's missing and what that means for the user. Add "path" and "line" (new-file line number from the diff) when one place in the diff shows it best.
 
 ${PLAIN_WRITING}
 
 Output JSON only:
-{ "scope": "<one line: what this PR covers and what follows elsewhere>", "summary": "<one line verdict, e.g. '3 of 4 met, dialog text differs'>", "criteria": [{ "text": "...", "status": "...", "note": "...", "path": "...", "line": 0 }] }
+{ "scope": "<one line: what this PR covers and what follows elsewhere>", "summary": "<one line verdict, e.g. '3 of 4 met, dialog text differs'>", "criteria": [{ "id": "...", "text": "...", "status": "...", "note": "...", "path": "...", "line": 0 }] }
 If the ticket has no acceptance criteria, return an empty "criteria" array and say so in "summary".
 
 Unified diff:
