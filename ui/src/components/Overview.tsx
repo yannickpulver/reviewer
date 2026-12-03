@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cleanDescription, descriptionUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown";
+import { TicketCheck, type AcState } from "./TicketCheck";
 
 interface Props {
   meta: PullMeta;
@@ -15,10 +16,23 @@ interface Props {
   groupingPending: boolean;
   reviewed: Set<number>;
   onSelect: (index: number) => void;
+  ticket: AcState;
+  onRunTicketCheck: (force?: boolean) => void;
+  onJump: (path: string, line: number) => void;
 }
 
 /** First page of a review: the PR/MR description and the groups to go through. */
-export function Overview({ meta, scopeSwitch, sections, groupingPending, reviewed, onSelect }: Props) {
+export function Overview({
+  meta,
+  scopeSwitch,
+  sections,
+  groupingPending,
+  reviewed,
+  onSelect,
+  ticket,
+  onRunTicketCheck,
+  onJump,
+}: Props) {
   const api = useApi();
   const description = cleanDescription(meta.description).trim();
 
@@ -68,6 +82,8 @@ export function Overview({ meta, scopeSwitch, sections, groupingPending, reviewe
           {meta.host === "local" ? "Local branch — no description." : "No description provided."}
         </p>
       )}
+
+      <TicketCheck state={ticket} onRun={onRunTicketCheck} onJump={onJump} />
 
       <div className="max-w-4xl space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">

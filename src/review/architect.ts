@@ -2,7 +2,7 @@ import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { runCommand, type Runner } from "../util/exec.js";
 
-export type ArchitectSeverity = "important" | "design" | "nit" | "pre-existing";
+export type ArchitectSeverity = "important" | "design" | "convention" | "nit" | "pre-existing";
 
 export interface ArchitectFinding {
   path: string;
@@ -25,7 +25,10 @@ export interface ArchitectReview {
   findings: ArchitectFinding[];
 }
 
-const SEVERITIES = new Set<ArchitectSeverity>(["important", "design", "nit", "pre-existing"]);
+const SEVERITIES = new Set<ArchitectSeverity>(["important", "design", "convention", "nit", "pre-existing"]);
+
+/** Read-only tools the architect gets when it can look at the repository. */
+const REPO_TOOLS = "Read,Grep,Glob";
 
 interface ClaudeEnvelope {
   result?: string;
@@ -36,14 +39,19 @@ interface ClaudeEnvelope {
  * Run an independent architect review of the diff via the local `claude` CLI,
  * then validate every finding against the parsed diff so the UI knows which
  * ones can be anchored inline.
+ *
+ * With `repoRoot` (a local checkout of the reviewed repo), Claude may read the
+ * repository to compare the change with how the project already does things.
  */
 export async function architectReview(
   diffText: string,
   files: DiffFile[],
   model?: string,
+  repoRoot?: string,
   run: Runner = runCommand,
 ): Promise<ArchitectReview> {
-  const { stdout } = await run("claude", claudeArgs(model), buildPrompt(diffText));
+  const args = repoRoot ? repoArgs(model) : claudeArgs(model);
+  const { stdout } = await run("claude", args, buildPrompt(diffText, !!repoRoot), { cwd: repoRoot });
   const env = JSON.parse(stdout) as ClaudeEnvelope;
   if (env.is_error || typeof env.result !== "string") {
     throw new Error(claudeEnvelopeError(env));
@@ -125,9 +133,24 @@ function parseReview(raw: unknown, files: DiffFile[]): ArchitectReview {
   return { verdict, summary, findings };
 }
 
-function buildPrompt(diffText: string): string {
-  return `You are an independent senior software architect reviewing a pull-request diff. Your job: find real problems, not to look thorough.
+/** claudeArgs, plus read-only file tools. Still no MCP servers, settings or hooks. */
+export function repoArgs(model?: string): string[] {
+  const args = claudeArgs(model);
+  args[args.indexOf("--tools") + 1] = REPO_TOOLS;
+  return [...args, "--allowedTools", REPO_TOOLS];
+}
 
+const REPO_STEP = `
+You can read the repository (Read, Grep, Glob; the working directory is the repo root). Use it to learn how this project does things, then check the change follows it:
+- First read the project's own rules if present: CLAUDE.md, AGENTS.md, CONTRIBUTING*, docs on architecture, lint configs (detekt, ktlint, SwiftLint, ESLint).
+- For each new class, screen, endpoint or pattern in the diff, open one to three comparable existing files (same layer, a sibling feature) and compare: layering and where code lives, naming of building blocks (ViewModel, UseCase, Repository, …), dependency injection, state and error handling, existing helpers, base classes or UI components that should have been reused, how tests are written.
+- Report deviations with severity "convention" and name the existing file that shows the project's way. Only clear, consistent conventions count — not one-off differences or your own taste.
+- The checked-out branch may differ from the PR: the diff is the truth for the changed code, the repo shows the conventions. Keep the exploration focused; don't read the whole codebase.
+`;
+
+function buildPrompt(diffText: string, withRepo = false): string {
+  return `You are an independent senior software architect reviewing a pull-request diff. Your job: find real problems, not to look thorough.
+${withRepo ? REPO_STEP : ""}
 Process:
 1. Read the entire diff.
 2. List candidate findings.
@@ -135,7 +158,7 @@ Process:
 4. Output only the survivors as JSON.
 
 Never report:
-- style, formatting, or naming preferences
+- style, formatting, or naming preferences${withRepo ? " (a clear project convention is not a preference — see \"convention\")" : ""}
 - restating or explaining what the code does
 - issues in unchanged context lines, unless it is a real bug — then tag it "pre-existing"
 - speculative suggestions ("consider adding tests/logging/docs")
@@ -144,7 +167,8 @@ Never report:
 Severity:
 - "important": would block merge — bugs, data loss, security, broken behavior
 - "design": wrong abstraction, awkward API shape, inconsistency with the rest of the change
-- "nit": small worthwhile improvement (at most 5 nits total)
+${withRepo ? `- "convention": works, but doesn't follow how this project does things; name the file that shows the project's way
+` : ""}- "nit": small worthwhile improvement (at most 5 nits total)
 - "pre-existing": real bug visible in context lines but not introduced by this change; never blocking
 
 Writing style — this matters as much as the findings:

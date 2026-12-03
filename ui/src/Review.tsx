@@ -18,6 +18,7 @@ import { Sidebar, type ArchitectState } from "./components/Sidebar";
 import { SectionContent, fileBlockId } from "./components/SectionContent";
 import { SearchContent } from "./components/SearchContent";
 import { Overview } from "./components/Overview";
+import type { AcState } from "./components/TicketCheck";
 import { ScopeSwitch } from "./components/ScopeSwitch";
 import type { ArchitectApi, ArchitectFindingView, CommentsApi, ExistingLookup } from "./components/DiffView";
 
@@ -59,6 +60,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   const [search, setSearch] = useState("");
 
   const [architect, setArchitect] = useState<ArchitectState>({ status: "idle" });
+  const [ticket, setTicket] = useState<AcState>({ status: "idle" });
   const [adoptedFindings, setAdoptedFindings] = useState<Set<number>>(new Set());
   const [dismissedFindings, setDismissedFindings] = useState<Set<number>>(new Set());
 
@@ -95,6 +97,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
           if (!started) {
             started = true;
             if (data.architectStarted) runArchitect();
+            if (data.acCheckStarted) runTicketCheck();
           }
           // The grouping arrives after the diff — keep polling until it lands.
           if (data.groupingPending) timer = setTimeout(poll, 700);
@@ -240,6 +243,15 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     }
   }
 
+  async function runTicketCheck(force = false) {
+    setTicket({ status: "loading" });
+    try {
+      setTicket({ status: "done", check: await api.runAcCheck(force) });
+    } catch (e) {
+      setTicket({ status: "error", message: (e as Error).message });
+    }
+  }
+
   const sections: Group[] = useMemo(() => (payload ? sectionsOf(payload) : []), [payload]);
 
   /**
@@ -350,6 +362,21 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     selectSection(sectionIdx);
     setTimeout(() => {
       const el = document.getElementById(`finding-${finding.id}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-primary");
+      setTimeout(() => el.classList.remove("ring-2", "ring-primary"), 1500);
+    }, 50);
+  }
+
+  /** Open the group that holds path:line and flash that line. */
+  function jumpToLine(path: string, line: number) {
+    const key = lineKey(path, line);
+    const sectionIdx = sectionIndexByLineKey.get(key);
+    if (sectionIdx === undefined) return;
+    selectSection(sectionIdx);
+    setTimeout(() => {
+      const el = document.querySelector(`[data-line="${CSS.escape(key)}"]`);
       if (!el) return;
       el.scrollIntoView({ behavior: "smooth", block: "center" });
       el.classList.add("ring-2", "ring-primary");
@@ -484,6 +511,9 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
                 groupingPending={!!payload.groupingPending}
                 reviewed={reviewed}
                 onSelect={selectSection}
+                ticket={ticket}
+                onRunTicketCheck={runTicketCheck}
+                onJump={jumpToLine}
               />
             ) : current ? (
               <SectionContent

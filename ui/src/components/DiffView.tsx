@@ -370,6 +370,7 @@ function LineRow({
     <>
       <tr
         className={rowBg}
+        data-line={key ?? undefined}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
@@ -513,6 +514,7 @@ function LineRow({
 export const SEVERITY_STYLES: Record<ArchitectSeverity, string> = {
   important: "border-red-500/30 bg-red-500/10",
   design: "border-purple-500/30 bg-purple-500/10",
+  convention: "border-sky-500/30 bg-sky-500/10",
   nit: "border-zinc-500/30 bg-zinc-500/10",
   "pre-existing": "border-amber-500/30 bg-amber-500/10",
 };
@@ -521,6 +523,7 @@ export const SEVERITY_STYLES: Record<ArchitectSeverity, string> = {
 export const SEVERITY_LABELS: Record<ArchitectSeverity, string> = {
   important: "Important",
   design: "Design",
+  convention: "Convention",
   nit: "Nit",
   "pre-existing": "Pre-existing",
 };

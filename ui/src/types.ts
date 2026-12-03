@@ -90,6 +90,8 @@ export interface ReviewPayload {
   lastReview?: LastReview;
   reactionsSupported: boolean;
   architectStarted?: boolean;
+  /** True when the Jira ticket check runs alongside grouping. */
+  acCheckStarted?: boolean;
   /** True while `grouping` is only a fallback and Claude's real grouping is still running. */
   groupingPending?: boolean;
   /** Bumped on every refresh; 0 for the original review. */
@@ -183,7 +185,7 @@ export interface ResolvedHunk {
   hunk: Hunk;
 }
 
-export type ArchitectSeverity = "important" | "design" | "nit" | "pre-existing";
+export type ArchitectSeverity = "important" | "design" | "convention" | "nit" | "pre-existing";
 
 export interface ArchitectFinding {
   path: string;
@@ -202,4 +204,40 @@ export interface ArchitectReview {
   verdict: "clean" | "issues";
   summary: string;
   findings: ArchitectFinding[];
+}
+
+export interface JiraIssue {
+  key: string;
+  type: string;
+  summary: string;
+  status: string;
+  description: string;
+}
+
+export interface Ticket extends JiraIssue {
+  url?: string;
+  parent?: JiraIssue & {
+    url?: string;
+    subtasks: { key: string; summary: string; status: string }[];
+  };
+}
+
+/** met / partial / missing, or "later" when another subtask (e.g. the UI) takes it over. */
+export type AcStatus = "met" | "partial" | "missing" | "later";
+
+export interface AcCriterion {
+  text: string;
+  status: AcStatus;
+  note: string;
+  path?: string;
+  line?: number;
+  anchored?: boolean;
+}
+
+/** The PR/MR's Jira acceptance criteria, checked against the diff. */
+export interface AcCheck {
+  ticket: Ticket;
+  scope: string;
+  summary: string;
+  criteria: AcCriterion[];
 }

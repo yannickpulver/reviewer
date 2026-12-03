@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type {
+  AcCheck,
   ArchitectReview,
   DiffScope,
   FileContext,
@@ -67,6 +68,10 @@ export function createApi(slot: number) {
 
     runArchitectReview: (force = false): Promise<ArchitectReview> =>
       post(`/architect-review${force ? "?force=1" : ""}`, "Review"),
+
+    /** The Jira acceptance-criteria check; null when the PR/MR names no ticket. */
+    runAcCheck: async (force = false): Promise<AcCheck | null> =>
+      (await post<{ check: AcCheck | null }>(`/ac-check${force ? "?force=1" : ""}`, "Ticket check")).check,
 
     toggleReaction: async (
       commentId: string,

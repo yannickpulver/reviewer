@@ -25,6 +25,7 @@ interface Args {
   local: boolean;
   base?: string;
   architect: boolean;
+  ticket: boolean;
   queue: boolean;
 }
 
@@ -37,6 +38,7 @@ function parseArgs(argv: string[]): Args {
   let base: string | undefined;
   let architect = false;
   let queue = false;
+  let ticket = true;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--no-open") noOpen = true;
@@ -46,6 +48,7 @@ function parseArgs(argv: string[]): Args {
     else if (a === "--model") model = argv[++i];
     else if (a === "--architect") architect = true;
     else if (a === "--queue") queue = true;
+    else if (a === "--no-ticket") ticket = false;
     else if (a === "-h" || a === "--help") {
       printHelp();
       process.exit(0);
@@ -54,7 +57,7 @@ function parseArgs(argv: string[]): Args {
       process.exit(1);
     } else input = a;
   }
-  return { input, port, noOpen, model, local, base, architect, queue };
+  return { input, port, noOpen, model, local, base, architect, ticket, queue };
 }
 
 /**
@@ -182,7 +185,10 @@ Options:
   --base <ref>         base to diff against for --local (default: origin/HEAD, else main/master)
   --queue              open every PR/MR requesting your review; the next ones load
                        in the background while you review the current one
-  --architect          run the Claude architect review in parallel with grouping
+  --architect          run the Claude architect review in parallel with grouping;
+                       inside the repo it also checks the project's conventions
+  --no-ticket          skip the Jira acceptance-criteria check (needs acli; runs
+                       when the branch, title or description names a ticket)
   --port <n>           bind to a specific port (default: free ephemeral port)
   --model <name>       Claude model for grouping (e.g. sonnet, opus; default: sonnet)
   --no-open            don't open the browser automatically
@@ -277,10 +283,12 @@ async function runPipeline(
       ...(lastReview ? { lastReview } : {}),
       reactionsSupported: !!host.toggleReaction,
       architectStarted: args.architect,
+      acCheckStarted: args.ticket,
       groupingPending: true,
     },
     diffText,
   );
+  if (args.ticket) server.startAcCheck();
 
   log("→ Grouping with Claude…");
   const grouping = await groupDiff(diff, diffText, {

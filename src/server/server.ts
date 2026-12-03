@@ -15,7 +15,9 @@ import {
   remapExisting,
   remapFindings,
 } from "../refresh/remap.js";
+import { acCheck, type AcCheck } from "../review/acCheck.js";
 import { architectReview, type ArchitectReview } from "../review/architect.js";
+import { reviewedRepoRoot } from "../review/repo.js";
 import { askClaude, type AskInput } from "./ask.js";
 import { findUiDist } from "./paths.js";
 import type {
@@ -68,6 +70,8 @@ export interface SessionHandle {
   setError: (message: string) => void;
   /** Kick off the architect review early (e.g. in parallel with grouping). */
   startArchitect: (diffText: string, files: DiffFile[]) => void;
+  /** Look up the PR/MR's Jira ticket and check its acceptance criteria against the diff. */
+  startAcCheck: () => void;
 }
 
 export interface ServerHandle extends RunningServer {
@@ -210,8 +214,14 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     return { ...full, files, grouping: keepHunks(full.grouping, files), diffScope: "since-last-review" };
   }
 
+  // The local checkout, when it's the reviewed repo: lets the architect compare
+  // the change with the project's conventions. Looked up once.
+  let repoRoot: Promise<string | null> | null = null;
+
   const launchArchitect = (dt: string, files: DiffFile[]) => {
-    architectPromise = architectReview(dt, files, reviewOptions.model)
+    repoRoot ??= reviewedRepoRoot(files).catch(() => null);
+    architectPromise = repoRoot
+      .then((root) => architectReview(dt, files, reviewOptions.model, root ?? undefined))
       .then((review) => {
         architectResult = review;
         return review;
@@ -221,6 +231,18 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
         throw err;
       });
     return architectPromise;
+  };
+
+  // Same caching as the architect review; null = no ticket found.
+  let acPromise: Promise<AcCheck | null> | null = null;
+  const launchAcCheck = () => {
+    if (state.status !== "ready") throw new Error("Review not ready yet");
+    const { meta, files } = state;
+    acPromise = acCheck(meta, diffText, files, reviewOptions.model).catch((err) => {
+      acPromise = null;
+      throw err;
+    });
+    return acPromise;
   };
 
   // The rev the pending grouping was computed against; a refresh past it makes
@@ -444,6 +466,17 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     }
   });
 
+  app.post("/ac-check", async (c) => {
+    if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
+    const force = c.req.query("force") === "1";
+    try {
+      const result = await (force || !acPromise ? launchAcCheck() : acPromise);
+      return c.json({ check: result });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 502);
+    }
+  });
+
   app.post("/refresh", async (c) => {
     if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
     if (switching) return c.json({ error: "Switching the diff" }, 409);
@@ -482,6 +515,10 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     startArchitect: (dt, files) => {
       diffText = dt;
       if (!architectPromise) launchArchitect(dt, files);
+    },
+    startAcCheck: () => {
+      // Errors surface when the UI asks for the result.
+      if (!acPromise) launchAcCheck().catch(() => {});
     },
   };
 

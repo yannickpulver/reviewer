@@ -25,6 +25,8 @@ export interface ReviewPayload {
   reactionsSupported: boolean;
   /** True when the architect review was started alongside grouping (--architect). */
   architectStarted?: boolean;
+  /** True when the Jira ticket check runs alongside grouping; POST /ac-check returns it. */
+  acCheckStarted?: boolean;
   /** True while `grouping` is only a fallback and the real one is still being computed. */
   groupingPending?: boolean;
   /** Bumped on every refresh; 0 for the original review. */
