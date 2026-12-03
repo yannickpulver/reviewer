@@ -5,8 +5,18 @@ export interface RunResult {
   stderr: string;
 }
 
+export interface RunOptions {
+  /** Working directory for the command; defaults to the current one. */
+  cwd?: string;
+}
+
 /** Runs a command, capturing stdout. Optionally writes `input` to stdin. Throws on non-zero exit. */
-export type Runner = (cmd: string, args: string[], input?: string) => Promise<RunResult>;
+export type Runner = (
+  cmd: string,
+  args: string[],
+  input?: string,
+  opts?: RunOptions,
+) => Promise<RunResult>;
 
 const MAX_OUTPUT = 96 * 1024 * 1024;
 
@@ -21,9 +31,10 @@ function jsonResult(stdout: string): string | undefined {
   return undefined;
 }
 
-export const runCommand: Runner = (cmd, args, input) =>
+export const runCommand: Runner = (cmd, args, input, opts) =>
   new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
+      cwd: opts?.cwd,
       env: { ...process.env, NO_COLOR: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });

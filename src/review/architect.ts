@@ -2,7 +2,7 @@ import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { runCommand, type Runner } from "../util/exec.js";
 
-export type ArchitectSeverity = "important" | "design" | "nit" | "pre-existing";
+export type ArchitectSeverity = "important" | "design" | "convention" | "nit" | "pre-existing";
 
 export interface ArchitectFinding {
   path: string;
@@ -23,9 +23,17 @@ export interface ArchitectReview {
   verdict: "clean" | "issues";
   summary: string;
   findings: ArchitectFinding[];
+  /**
+   * Claude's read on the project's stage, e.g. "In development — version 0.3.0,
+   * no release tags". Decides whether backward compatibility matters.
+   */
+  stage?: string;
 }
 
-const SEVERITIES = new Set<ArchitectSeverity>(["important", "design", "nit", "pre-existing"]);
+const SEVERITIES = new Set<ArchitectSeverity>(["important", "design", "convention", "nit", "pre-existing"]);
+
+/** Read-only tools the architect gets when it can look at the repository. */
+const REPO_TOOLS = "Read,Grep,Glob";
 
 interface ClaudeEnvelope {
   result?: string;
@@ -36,20 +44,39 @@ interface ClaudeEnvelope {
  * Run an independent architect review of the diff via the local `claude` CLI,
  * then validate every finding against the parsed diff so the UI knows which
  * ones can be anchored inline.
+ *
+ * With `repoRoot` (a local checkout of the reviewed repo), Claude may read the
+ * repository to compare the change with how the project already does things.
  */
 export async function architectReview(
   diffText: string,
   files: DiffFile[],
   model?: string,
+  repoRoot?: string,
   run: Runner = runCommand,
 ): Promise<ArchitectReview> {
-  const { stdout } = await run("claude", claudeArgs(model), buildPrompt(diffText));
+  const args = repoRoot ? repoArgs(model) : claudeArgs(model);
+  const tags = repoRoot ? await releaseTags(repoRoot, run) : undefined;
+  const { stdout } = await run("claude", args, buildPrompt(diffText, !!repoRoot, tags), { cwd: repoRoot });
   const env = JSON.parse(stdout) as ClaudeEnvelope;
   if (env.is_error || typeof env.result !== "string") {
     throw new Error(claudeEnvelopeError(env));
   }
   const raw = extractJsonObject(env.result);
   return parseReview(raw, files);
+}
+
+/**
+ * The checkout's tags, newest first — a hint whether anything was ever
+ * released. The file tools can't run git, so this goes into the prompt.
+ */
+async function releaseTags(repoRoot: string, run: Runner): Promise<string[] | undefined> {
+  try {
+    const { stdout } = await run("git", ["-C", repoRoot, "tag", "--sort=-creatordate"]);
+    return stdout.split("\n").map((t) => t.trim()).filter(Boolean);
+  } catch {
+    return undefined;
+  }
 }
 
 interface RawFinding {
@@ -61,6 +88,7 @@ interface RawFinding {
 }
 
 interface RawReview {
+  stage?: unknown;
   verdict?: unknown;
   summary?: unknown;
   findings?: unknown;
@@ -122,12 +150,49 @@ function parseReview(raw: unknown, files: DiffFile[]): ArchitectReview {
       : findings.length === 0
         ? "No blocking issues found."
         : `${findings.length} finding${findings.length === 1 ? "" : "s"}`;
-  return { verdict, summary, findings };
+  const stage = typeof r.stage === "string" && r.stage.trim() ? r.stage.trim() : undefined;
+  return { verdict, summary, findings, ...(stage ? { stage } : {}) };
 }
 
-function buildPrompt(diffText: string): string {
-  return `You are an independent senior software architect reviewing a pull-request diff. Your job: find real problems, not to look thorough.
+/** claudeArgs, plus read-only file tools. Still no MCP servers, settings or hooks. */
+export function repoArgs(model?: string): string[] {
+  const args = claudeArgs(model);
+  args[args.indexOf("--tools") + 1] = REPO_TOOLS;
+  return [...args, "--allowedTools", REPO_TOOLS];
+}
 
+const REPO_STEP = `
+You can read the repository (Read, Grep, Glob; the working directory is the repo root). Use it to learn how this project does things, then check the change follows it:
+- First read the project's own rules if present: CLAUDE.md, AGENTS.md, CONTRIBUTING*, docs on architecture, lint configs (detekt, ktlint, SwiftLint, ESLint).
+- For each new class, screen, endpoint or pattern in the diff, open one to three comparable existing files (same layer, a sibling feature) and compare: layering and where code lives, naming of building blocks (ViewModel, UseCase, Repository, …), dependency injection, state and error handling, existing helpers, base classes or UI components that should have been reused, how tests are written.
+- Report deviations with severity "convention" and name the existing file that shows the project's way. Only clear, consistent conventions count — not one-off differences or your own taste.
+- The checked-out branch may differ from the PR: the diff is the truth for the changed code, the repo shows the conventions. Keep the exploration focused; don't read the whole codebase.
+`;
+
+function tagLine(tags: string[]): string {
+  if (tags.length === 0) return "Git tags in this checkout: none.";
+  const shown = tags.slice(0, 5).join(", ");
+  return `Git tags in this checkout (${tags.length}, newest first): ${shown}${tags.length > 5 ? ", …" : ""}.`;
+}
+
+function stageStep(withRepo: boolean, tags?: string[]): string {
+  const clues = withRepo
+    ? `Clues: app or package version (0.x, versionName, CFBundleShortVersionString, package.json), release tags, CHANGELOG or release notes, store metadata (e.g. fastlane), database migrations kept for old versions, the README.${tags ? `\n${tagLine(tags)}` : ""}`
+    : "Clues: version numbers, migrations or release notes in the diff. Without any, the stage is unknown.";
+  return `
+Project stage — decide this first: is the product still in development (no real users or data out there yet) or released (people use it, data from older versions exists)?
+${clues}
+Backward compatibility depends on it: migrating stored or cached data, old app versions talking to a changed API, renamed persisted fields, changed defaults for existing installs.
+- In development: don't report these. Breaking old data or old builds is fine.
+- Released: report them; usually "important" when users lose data or see wrong state.
+- Unknown: at most "nit", and say it only matters once the product is released.
+Bugs that also hit a fresh install are real bugs in every stage.
+`;
+}
+
+function buildPrompt(diffText: string, withRepo = false, tags?: string[]): string {
+  return `You are an independent senior software architect reviewing a pull-request diff. Your job: find real problems, not to look thorough.
+${withRepo ? REPO_STEP : ""}${stageStep(withRepo, tags)}
 Process:
 1. Read the entire diff.
 2. List candidate findings.
@@ -135,7 +200,7 @@ Process:
 4. Output only the survivors as JSON.
 
 Never report:
-- style, formatting, or naming preferences
+- style, formatting, or naming preferences${withRepo ? " (a clear project convention is not a preference — see \"convention\")" : ""}
 - restating or explaining what the code does
 - issues in unchanged context lines, unless it is a real bug — then tag it "pre-existing"
 - speculative suggestions ("consider adding tests/logging/docs")
@@ -144,7 +209,8 @@ Never report:
 Severity:
 - "important": would block merge — bugs, data loss, security, broken behavior
 - "design": wrong abstraction, awkward API shape, inconsistency with the rest of the change
-- "nit": small worthwhile improvement (at most 5 nits total)
+${withRepo ? `- "convention": works, but doesn't follow how this project does things; name the file that shows the project's way
+` : ""}- "nit": small worthwhile improvement (at most 5 nits total)
 - "pre-existing": real bug visible in context lines but not introduced by this change; never blocking
 
 Writing style — this matters as much as the findings:
@@ -152,7 +218,7 @@ Writing style — this matters as much as the findings:
 - Explain why it's a problem so that someone unfamiliar with the code understands. Simple, informative language. No jargon, no headers, no praise, no hedging ("might potentially").
 
 Output JSON only:
-{ "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "...", "fix": "..." }] }
+{ "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "...", "fix": "..." }] }
 If nothing survives, return verdict "clean" with an empty findings array.
 
 Unified diff:

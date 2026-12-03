@@ -68,6 +68,8 @@ Options:
 | Flag         | Description                                  |
 |--------------|----------------------------------------------|
 | `--queue`    | Review every PR/MR requesting your review, one after another |
+| `--architect` | Start the Claude review right away (otherwise: button in the sidebar) |
+| `--no-ticket` | Skip the Jira ticket check |
 | `--port <n>` | Bind a specific port (default: free port)    |
 | `--no-open`  | Don't open the browser automatically         |
 | `-h`         | Help                                         |
@@ -86,6 +88,38 @@ Existing reviewer comments are shown inline (read-only). Hover a line and click 
 comment icon to draft your own note. Click **Submit review** to post all comments at
 once as a single review, choosing a verdict — **Comment**, **Approve**, or **Request
 changes** — with an optional overall summary.
+
+### Jira ticket check
+
+If the branch name, title or description names a Jira ticket (`IES-1234`), the
+Overview shows its acceptance criteria next to the diff: **met**, **partly**,
+**missing**, or **later**. Click a criterion's file link to jump to the code
+that covers it.
+
+```
+branch / title / description ─▶ IES-1234 ─▶ acli: ticket + parent story + its subtasks
+                                                   └─▶ claude: ACs vs. diff
+```
+
+The split into subtasks sets the scope. A `KMP:` subtask only needs the shared
+logic: whatever the UI delivers is **later** and points at the Android/iOS
+subtask. An `Android:` or `iOS:` subtask has to cover every criterion.
+
+Needs the [Atlassian CLI](https://developer.atlassian.com/cloud/acli/), logged in
+(`acli jira auth login`). Without it the section stays hidden.
+
+### Claude review and project conventions
+
+**Claude review** in the sidebar (or `--architect`) runs an independent review
+of the diff. Started inside a checkout of the reviewed repo, Claude also reads
+the project with read-only tools (`Read`, `Grep`, `Glob`), starting with
+`CLAUDE.md`/`AGENTS.md` and comparable files. Code that doesn't follow the
+project's way gets a **Convention** finding that names the file showing how
+it's done. The checkout can be on any branch.
+
+Claude also judges the project's stage (version, release tags, changelog, store
+metadata) and shows it under the review. Backward compatibility, like old
+cached data or old app versions, only counts once the product is released.
 
 ### Reviewing a queue
 

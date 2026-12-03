@@ -102,7 +102,7 @@ describe("architectReview", () => {
         stderr: "",
       };
     };
-    const review = await architectReview(DIFF, diff.files, "sonnet", run);
+    const review = await architectReview(DIFF, diff.files, "sonnet", undefined, run);
     expect(review.verdict).toBe("issues");
     expect(review.findings).toHaveLength(1);
     expect(review.findings[0]!.anchored).toBe(true);
@@ -114,7 +114,7 @@ describe("architectReview", () => {
       stdout: JSON.stringify({ result: '{"verdict":"clean","findings":[]}' }),
       stderr: "",
     });
-    const review = await architectReview(DIFF, diff.files, undefined, run);
+    const review = await architectReview(DIFF, diff.files, undefined, undefined, run);
     expect(review.verdict).toBe("clean");
     expect(review.summary).toBe("No blocking issues found.");
   });
@@ -125,7 +125,60 @@ describe("architectReview", () => {
       stdout: JSON.stringify({ is_error: true }),
       stderr: "",
     });
-    await expect(architectReview(DIFF, diff.files, undefined, run)).rejects.toThrow();
+    await expect(architectReview(DIFF, diff.files, undefined, undefined, run)).rejects.toThrow();
+  });
+
+  it("lets Claude read the repo, and asks for conventions, when given the checkout", async () => {
+    const diff = parseUnifiedDiff(DIFF);
+    let seen: { args: string[]; input?: string; cwd?: string } = { args: [] };
+    const run: Runner = async (cmd, args, input, opts) => {
+      if (cmd === "git") return { stdout: "v0.2.0\nv0.1.0\n", stderr: "" };
+      seen = { args, input, cwd: opts?.cwd };
+      return {
+        stdout: JSON.stringify({
+          result:
+            '{"verdict":"issues","findings":[{"path":"a.ts","line":2,"severity":"convention","comment":"other features use a UseCase"}]}',
+        }),
+        stderr: "",
+      };
+    };
+    const review = await architectReview(DIFF, diff.files, undefined, "/repo", run);
+    expect(seen.cwd).toBe("/repo");
+    expect(seen.args.slice(seen.args.indexOf("--tools"), seen.args.indexOf("--tools") + 2)).toEqual(["--tools", "Read,Grep,Glob"]);
+    expect(seen.args).toEqual(expect.arrayContaining(["--allowedTools", "Read,Grep,Glob", "--strict-mcp-config"]));
+    expect(seen.input).toContain('"convention"');
+    expect(review.findings[0]!.severity).toBe("convention");
+  });
+
+  it("weighs backward compatibility by the project's stage, and returns that stage", async () => {
+    const diff = parseUnifiedDiff(DIFF);
+    let prompt = "";
+    const run: Runner = async (cmd, _args, input) => {
+      if (cmd === "git") return { stdout: "", stderr: "" };
+      prompt = input ?? "";
+      return {
+        stdout: JSON.stringify({
+          result: '{"stage":"In development — version 0.3.0, no tags","verdict":"clean","findings":[]}',
+        }),
+        stderr: "",
+      };
+    };
+    const review = await architectReview(DIFF, diff.files, undefined, "/repo", run);
+    expect(review.stage).toBe("In development — version 0.3.0, no tags");
+    expect(prompt).toContain("Git tags in this checkout: none.");
+    expect(prompt).toContain("In development: don't report these");
+  });
+
+  it("stays diff-only without a checkout", async () => {
+    const diff = parseUnifiedDiff(DIFF);
+    let seen: { args: string[]; input?: string } = { args: [] };
+    const run: Runner = async (_cmd, args, input) => {
+      seen = { args, input };
+      return { stdout: JSON.stringify({ result: '{"verdict":"clean","findings":[]}' }), stderr: "" };
+    };
+    await architectReview(DIFF, diff.files, undefined, undefined, run);
+    expect(seen.args).not.toContain("--allowedTools");
+    expect(seen.input).not.toContain('"convention"');
   });
 
   it("propagates errors from the runner (e.g. claude missing)", async () => {
@@ -133,7 +186,7 @@ describe("architectReview", () => {
     const run: Runner = async () => {
       throw new Error("claude missing");
     };
-    await expect(architectReview(DIFF, diff.files, undefined, run)).rejects.toThrow(
+    await expect(architectReview(DIFF, diff.files, undefined, undefined, run)).rejects.toThrow(
       "claude missing",
     );
   });
