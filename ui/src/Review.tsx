@@ -214,9 +214,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     () => ({
       get: (path, line) => findingsByLine.get(lineKey(path, line)) ?? [],
       adopt: (finding) => {
-        const body = finding.fix
-          ? `${finding.comment}\n\n**Suggested fix:** ${finding.fix}`
-          : finding.comment;
+        const body = finding.comment;
         setComments((prev) => {
           const key = lineKey(finding.path, finding.line);
           // Append to an existing draft on the same line instead of overwriting it.
