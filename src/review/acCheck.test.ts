@@ -83,6 +83,7 @@ describe("acCheck", () => {
     expect(check?.ticket.key).toBe("IES-2");
     expect(prompt).toContain("IES-2 (Task");
     expect(prompt).toContain("+fun checkin() {}");
+    expect(prompt).toContain("Swiss spelling");
     expect(claudeArgs).toEqual(expect.arrayContaining(["--tools", "", "--strict-mcp-config"]));
   });
 });

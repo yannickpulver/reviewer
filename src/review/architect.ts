@@ -1,6 +1,7 @@
 import type { DiffFile } from "../diff/types.js";
 import { claudeArgs, claudeEnvelopeError, extractJsonObject } from "../group/claude.js";
 import { runCommand, type Runner } from "../util/exec.js";
+import { PLAIN_WRITING } from "./writing.js";
 
 export type ArchitectSeverity = "important" | "design" | "convention" | "nit" | "pre-existing";
 
@@ -213,9 +214,8 @@ ${withRepo ? `- "convention": works, but doesn't follow how this project does th
 ` : ""}- "nit": small worthwhile improvement (at most 5 nits total)
 - "pre-existing": real bug visible in context lines but not introduced by this change; never blocking
 
-Writing style — this matters as much as the findings:
-- 1–3 short sentences per finding: what breaks, when it happens, and the fix.
-- Explain why it's a problem so that someone unfamiliar with the code understands. Simple, informative language. No jargon, no headers, no praise, no hedging ("might potentially").
+${PLAIN_WRITING}
+- Each finding: 1–3 sentences on what breaks, when, and why it matters. Write in English.
 
 Output JSON only:
 { "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "...", "fix": "..." }] }
