@@ -10,10 +10,8 @@ export interface ArchitectFinding {
   /** New-file line number */
   line: number;
   severity: ArchitectSeverity;
-  /** Plain-language: what breaks, when, why it matters */
+  /** One to three short sentences: what goes wrong, and the fix. */
   comment: string;
-  /** Suggested fix, short */
-  fix?: string;
   /** Set server-side once validated against the parsed diff */
   anchored: boolean;
   /** Set on refresh when the line this pointed at is gone — usually because you fixed it. */
@@ -127,13 +125,13 @@ export function validateFindings(raw: unknown, files: DiffFile[]): ArchitectFind
     const severity = SEVERITIES.has(f.severity as ArchitectSeverity)
       ? (f.severity as ArchitectSeverity)
       : "nit";
-    const fix = typeof f.fix === "string" && f.fix.trim() ? f.fix.trim() : undefined;
+    // Older answers kept the fix apart; it now belongs at the end of the comment.
+    const fix = typeof f.fix === "string" && f.fix.trim() ? ` ${f.fix.trim()}` : "";
     out.push({
       path: f.path,
       line: f.line,
       severity,
-      comment: f.comment.trim(),
-      fix,
+      comment: f.comment.trim() + fix,
       anchored: anchors.has(`${f.path}\n${f.line}`),
     });
   }
@@ -216,10 +214,10 @@ ${withRepo ? `- "convention": works, but doesn't follow how this project does th
 - "pre-existing": real bug visible in context lines but not introduced by this change; never blocking
 
 ${PLAIN_WRITING}
-- Each finding: 1–3 sentences on what breaks, when, and why it matters. Write in English.
+- Each finding is one "comment" of 1–3 short sentences: what goes wrong, then the fix. No separate fix. Write in English.
 
 Output JSON only:
-{ "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "...", "fix": "..." }] }
+{ "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "..." }] }
 If nothing survives, return verdict "clean" with an empty findings array.
 
 Unified diff:

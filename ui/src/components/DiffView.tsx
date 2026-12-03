@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { InlineCode } from "./InlineCode";
 import {
   ChevronDown,
   ChevronRight,
@@ -550,13 +551,9 @@ export function ArchitectFindingCard({
           {SEVERITY_LABELS[finding.severity]}
         </span>
         <div className="flex-1 space-y-1">
-          <p>{finding.comment}</p>
-          {finding.fix && (
-            <p className="text-muted-foreground">
-              <span className="font-medium">Fix: </span>
-              {finding.fix}
-            </p>
-          )}
+          <p>
+            <InlineCode text={finding.comment} />
+          </p>
         </div>
         <button
           aria-label="Dismiss finding"
