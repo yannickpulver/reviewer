@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectHostFromRemote, pullRank, type PullSummary } from "./index.js";
+import { detectHostFromRemote, pullRank, stackOrder, type PullSummary } from "./index.js";
 import type { Runner } from "../util/exec.js";
 
 const noRun: Runner = async () => ({ stdout: "", stderr: "" });
@@ -18,6 +18,41 @@ describe("pullRank", () => {
     expect(pullRank({ ...base, reviewRequestedFromMe: true, assignedToMe: true })).toBe(0);
     expect(pullRank({ ...base, assignedToMe: true })).toBe(1);
     expect(pullRank(base)).toBe(2);
+  });
+});
+
+describe("stackOrder", () => {
+  const pr = (id: number, headRef: string, baseRef = "main"): PullSummary => ({
+    id,
+    title: "t",
+    author: "a",
+    state: "open",
+    reviewRequestedFromMe: true,
+    assignedToMe: false,
+    createdAt: "2024-01-01T00:00:00Z",
+    headRef,
+    baseRef,
+  });
+  const ids = (ps: PullSummary[]) => stackOrder(ps).map((p) => p.id);
+
+  it("puts the bottom of a stack first and keeps the stack together", () => {
+    const top = pr(3, "c", "b");
+    const mid = pr(2, "b", "a");
+    const other = pr(9, "x");
+    const bottom = pr(1, "a");
+    expect(ids([top, other, mid, bottom])).toEqual([1, 2, 3, 9]);
+  });
+
+  it("keeps unrelated PRs in their order", () => {
+    expect(ids([pr(5, "e"), pr(4, "d"), pr(6, "f")])).toEqual([5, 4, 6]);
+  });
+
+  it("treats a PR whose base isn't listed as a stack bottom", () => {
+    expect(ids([pr(2, "b", "a"), pr(3, "c", "b")])).toEqual([2, 3]);
+  });
+
+  it("survives a branch cycle", () => {
+    expect(ids([pr(1, "a", "b"), pr(2, "b", "a")]).sort()).toEqual([1, 2]);
   });
 });
 

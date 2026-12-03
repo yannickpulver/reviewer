@@ -6,6 +6,7 @@ import { formatAge } from "./format.js";
 import { fallbackGrouping, groupDiff } from "./group/index.js";
 import {
   hostForId,
+  stackOrder,
   listOpenPulls,
   makeLocalHost,
   pullRank,
@@ -90,8 +91,7 @@ async function listPulls() {
 }
 
 function queueOf(pulls: PullSummary[], host: HostKind, repo: string): QueueItem[] {
-  return pulls
-    .filter((p) => p.reviewRequestedFromMe)
+  return stackOrder(pulls.filter((p) => p.reviewRequestedFromMe))
     .map((p) => ({ host: hostForId(host, p.id, repo), label: p }));
 }
 
