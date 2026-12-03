@@ -228,6 +228,8 @@ export interface Ticket extends JiraIssue {
 export type AcStatus = "met" | "partial" | "missing" | "later";
 
 export interface AcCriterion {
+  /** The criterion's number as the ticket writes it ("AC1", "3"), when it has one. */
+  id?: string;
   text: string;
   status: AcStatus;
   note: string;
