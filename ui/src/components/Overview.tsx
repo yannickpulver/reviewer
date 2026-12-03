@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cleanDescription, descriptionUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown";
-import { TicketCheck, type AcState } from "./TicketCheck";
+import { TicketCheck, ticketVisible, type AcState } from "./TicketCheck";
 
 interface Props {
   meta: PullMeta;
@@ -68,53 +68,67 @@ export function Overview({
         {scopeSwitch && <div className="max-w-sm">{scopeSwitch}</div>}
       </div>
 
-      {description ? (
-        <Markdown
-          html
-          className="max-w-4xl text-sm"
-          imageSrc={(src) => api.imageUrl(descriptionUrl(meta, src))}
-          linkHref={(href) => (href.startsWith("#") ? href : descriptionUrl(meta, href))}
-        >
-          {description}
-        </Markdown>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {meta.host === "local" ? "Local branch — no description." : "No description provided."}
-        </p>
-      )}
-
-      <TicketCheck state={ticket} onRun={onRunTicketCheck} onJump={onJump} />
-
-      <div className="max-w-4xl space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          Groups
-          {groupingPending && (
-            <span className="flex items-center gap-1 font-normal text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Grouping with Claude…
-            </span>
+      {/* Wide: description and groups on the left, the ticket beside them. Narrow: stacked. */}
+      <div className="@container">
+        <div
+          className={cn(
+            "grid items-start gap-6",
+            ticketVisible(ticket) && "@5xl:grid-cols-[minmax(0,1fr)_28rem] @5xl:grid-rows-[auto_1fr] @5xl:gap-x-10",
           )}
-        </h3>
-        {sections.map((s, i) => (
-          <button
-            key={`${s.title}-${i}`}
-            onClick={() => onSelect(i)}
-            className={cn(
-              "flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left transition-colors hover:bg-muted/60",
-              reviewed.has(i) && "opacity-50",
-            )}
-          >
-            <Badge variant={s.importance} className="mt-0.5 shrink-0">
-              {s.importance}
-            </Badge>
-            <div className="min-w-0 flex-1">
-              <div className={cn("text-sm font-medium", reviewed.has(i) && "line-through")}>
-                {s.title}
-              </div>
-              {s.summary && <p className="text-xs text-muted-foreground">{s.summary}</p>}
+        >
+          {description ? (
+            <Markdown
+              html
+              className="min-w-0 max-w-4xl text-sm"
+              imageSrc={(src) => api.imageUrl(descriptionUrl(meta, src))}
+              linkHref={(href) => (href.startsWith("#") ? href : descriptionUrl(meta, href))}
+            >
+              {description}
+            </Markdown>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {meta.host === "local" ? "Local branch — no description." : "No description provided."}
+            </p>
+          )}
+
+          {ticketVisible(ticket) && (
+            <div className="max-w-4xl @5xl:col-start-2 @5xl:row-span-2 @5xl:row-start-1 @5xl:max-w-none">
+              <TicketCheck state={ticket} onRun={onRunTicketCheck} onJump={onJump} />
             </div>
-            {reviewed.has(i) && <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />}
-          </button>
-        ))}
+          )}
+
+          <div className="min-w-0 max-w-4xl space-y-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              Groups
+              {groupingPending && (
+                <span className="flex items-center gap-1 font-normal text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" /> Grouping with Claude…
+                </span>
+              )}
+            </h3>
+            {sections.map((s, i) => (
+              <button
+                key={`${s.title}-${i}`}
+                onClick={() => onSelect(i)}
+                className={cn(
+                  "flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left transition-colors hover:bg-muted/60",
+                  reviewed.has(i) && "opacity-50",
+                )}
+              >
+                <Badge variant={s.importance} className="mt-0.5 shrink-0">
+                  {s.importance}
+                </Badge>
+                <div className="min-w-0 flex-1">
+                  <div className={cn("text-sm font-medium", reviewed.has(i) && "line-through")}>
+                    {s.title}
+                  </div>
+                  {s.summary && <p className="text-xs text-muted-foreground">{s.summary}</p>}
+                </div>
+                {reviewed.has(i) && <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
