@@ -107,7 +107,9 @@ function CheckBody({ check, onJump }: { check: AcCheck; onJump: Props["onJump"] 
           )}
         </div>
         {criteria.length > 0 && <StatusBar criteria={criteria} />}
-        <p className="text-sm font-medium leading-snug">{summary}</p>
+        <p className="text-sm font-medium leading-snug">
+          <Inline text={summary} />
+        </p>
         {scope && (
           <p className="line-clamp-2 text-xs text-muted-foreground" title={scope}>
             <Inline text={scope} />
@@ -173,7 +175,14 @@ function Criterion({
         )}
       >
         <Icon className={cn("mt-0.5 size-4 shrink-0", text)} aria-label={label} />
-        <span className={cn("min-w-0 flex-1", !open && "line-clamp-2")}>{c.text}</span>
+        <span className={cn("min-w-0 flex-1", !open && "line-clamp-2")}>
+          {c.id && (
+            <span className="mr-1.5 rounded bg-muted px-1 py-px font-mono text-[11px] text-muted-foreground">
+              {c.id}
+            </span>
+          )}
+          {c.text}
+        </span>
         {expandable && (
           <ChevronRight
             className={cn(
