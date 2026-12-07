@@ -89,3 +89,80 @@ describe("GitLabHost reactions", () => {
     );
   });
 });
+
+describe("GitLabHost merge signals", () => {
+  /** Fetches an MR with the given extra fields and returns `meta.merge` plus the glab calls. */
+  async function mergeFor(fields: object, responses: Record<string, string> = {}) {
+    const { run, calls } = recorder({
+      ...responses,
+      discussions: "[]",
+      merge_requests: JSON.stringify({ ...JSON.parse(MR), ...fields }),
+    });
+    const { meta } = await new GitLabHost(5, "group/repo", run).fetch();
+    return { merge: meta.merge, calls };
+  }
+
+  it("names the failed jobs of a failed pipeline, from the pipeline's own project", async () => {
+    const { merge, calls } = await mergeFor(
+      {
+        head_pipeline: { id: 99, project_id: 123, status: "failed" },
+        has_conflicts: false,
+        detailed_merge_status: "ci_must_pass",
+      },
+      {
+        "pipelines/99/jobs": JSON.stringify([
+          { name: "test", allow_failure: false },
+          { name: "lint", allow_failure: true },
+        ]),
+      },
+    );
+    expect(merge).toEqual({ ci: "failing", failedChecks: ["test"], conflicts: "none" });
+    expect(calls.some((c) => c.includes("projects/123/pipelines/99/jobs?scope[]=failed&per_page=100")))
+      .toBe(true);
+  });
+
+  it("still reports a failing pipeline when the job names can't be read", async () => {
+    const { run: base } = recorder({ discussions: "[]", merge_requests: JSON.stringify({
+      ...JSON.parse(MR), head_pipeline: { id: 99, status: "failed" }, has_conflicts: false,
+    }) });
+    const run: Runner = async (cmd, args, input) => {
+      if (args.join(" ").includes("/jobs")) throw new Error("403");
+      return base(cmd, args, input);
+    };
+    const { meta } = await new GitLabHost(5, "group/repo", run).fetch();
+    expect(meta.merge).toEqual({ ci: "failing", failedChecks: [], conflicts: "none" });
+  });
+
+  it("maps pipeline status to CI", async () => {
+    const ci = async (status: string) =>
+      (await mergeFor({ head_pipeline: { id: 1, status }, has_conflicts: false })).merge?.ci;
+    expect(await ci("running")).toBe("pending");
+    expect(await ci("manual")).toBe("pending");
+    expect(await ci("success")).toBe("passing");
+    expect(await ci("skipped")).toBe("passing");
+    expect(await ci("canceled")).toBe("failing");
+  });
+
+  it("reports no CI when the MR has no pipeline", async () => {
+    const { merge, calls } = await mergeFor({ head_pipeline: null, has_conflicts: false });
+    expect(merge).toEqual({ ci: "none", failedChecks: [], conflicts: "none" });
+    expect(calls.some((c) => c.some((a) => a.includes("/jobs")))).toBe(false);
+  });
+
+  it("maps the merge check to conflicts", async () => {
+    const conflicts = async (fields: object) =>
+      (await mergeFor({ head_pipeline: null, ...fields })).merge?.conflicts;
+    // has_conflicts wins even when detailed_merge_status names another blocker
+    expect(await conflicts({ has_conflicts: true, detailed_merge_status: "requested_changes" }))
+      .toBe("conflicting");
+    expect(await conflicts({ has_conflicts: false, detailed_merge_status: "conflict" }))
+      .toBe("conflicting");
+    expect(await conflicts({ has_conflicts: false, detailed_merge_status: "checking" }))
+      .toBe("unknown");
+    expect(await conflicts({ has_conflicts: false, detailed_merge_status: "unchecked" }))
+      .toBe("unknown");
+    expect(await conflicts({ has_conflicts: false, detailed_merge_status: "not_approved" }))
+      .toBe("none");
+    expect(await conflicts({})).toBe("unknown");
+  });
+});

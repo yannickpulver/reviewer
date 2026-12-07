@@ -4,6 +4,7 @@ import type {
   ExistingComment,
   FetchResult,
   Host,
+  MergeSignals,
   PullMeta,
   PullState,
   Reaction,
@@ -57,6 +58,48 @@ function ghState(v: { state: string; isDraft: boolean }): PullState {
   if (s === "MERGED") return "merged";
   if (s === "CLOSED") return "closed";
   return v.isDraft ? "draft" : "open";
+}
+
+/**
+ * One entry of `statusCheckRollup`: a CheckRun (`name`, `status`, `conclusion`)
+ * or a commit StatusContext (`context`, `state`).
+ */
+interface GhCheck {
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  context?: string;
+  state?: string;
+}
+
+/** CheckRun conclusions and StatusContext states that mean the check failed. */
+const GH_FAILED = new Set([
+  "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR",
+]);
+
+/** Passed, failed or still running. SKIPPED and NEUTRAL count as passed, like GitHub's merge box. */
+function checkOutcome(c: GhCheck): "passed" | "failed" | "pending" {
+  if (c.status && c.status !== "COMPLETED") return "pending";
+  const result = (c.conclusion || c.state || "").toUpperCase();
+  if (GH_FAILED.has(result)) return "failed";
+  if (!result || result === "PENDING" || result === "EXPECTED") return "pending";
+  return "passed";
+}
+
+function ghCi(checks: GhCheck[]): Pick<MergeSignals, "ci" | "failedChecks"> {
+  const failed = checks
+    .filter((c) => checkOutcome(c) === "failed")
+    .map((c) => c.name ?? c.context ?? "unnamed check");
+  if (failed.length) return { ci: "failing", failedChecks: [...new Set(failed)] };
+  if (checks.some((c) => checkOutcome(c) === "pending")) return { ci: "pending", failedChecks: [] };
+  return { ci: checks.length ? "passing" : "none", failedChecks: [] };
+}
+
+/** GitHub computes `mergeable` lazily, so UNKNOWN right after a push is normal. */
+function ghConflicts(mergeable: string | undefined): MergeSignals["conflicts"] {
+  if (mergeable === "MERGEABLE") return "none";
+  if (mergeable === "CONFLICTING") return "conflicting";
+  return "unknown";
 }
 
 interface GhView {
@@ -122,8 +165,31 @@ export class GitHubHost implements Host {
       description: v.body ?? "",
     };
 
-    const diffText = (await this.run("gh", ["pr", "diff", String(this.id), "--repo", this.repo])).stdout;
-    return { meta, diffText, comments: await this.fetchComments() };
+    const [diff, comments, merge] = await Promise.all([
+      this.run("gh", ["pr", "diff", String(this.id), "--repo", this.repo]),
+      this.fetchComments(),
+      this.fetchMergeSignals(),
+    ]);
+    if (merge) meta.merge = merge;
+    return { meta, diffText: diff.stdout, comments };
+  }
+
+  /**
+   * CI and conflicts, in a call of their own: the check rollup can fail
+   * (token without checks access, older GHE), and that must not fail the review.
+   */
+  private async fetchMergeSignals(): Promise<MergeSignals | undefined> {
+    try {
+      const res = await this.run("gh", [
+        "pr", "view", String(this.id),
+        "--repo", this.repo,
+        "--json", "mergeable,statusCheckRollup",
+      ]);
+      const v = JSON.parse(res.stdout) as { mergeable?: string; statusCheckRollup?: GhCheck[] | null };
+      return { ...ghCi(v.statusCheckRollup ?? []), conflicts: ghConflicts(v.mergeable) };
+    } catch {
+      return undefined;
+    }
   }
 
   async diffAt(baseRef: string, sha: string): Promise<string> {

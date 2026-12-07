@@ -9,6 +9,7 @@ import type {
 } from "../host/types.js";
 import type { RefreshSource } from "../refresh/localDiff.js";
 import type { LineMap } from "../refresh/remap.js";
+import type { MergeLevel, MergeVerdict } from "../review/mergeVerdict.js";
 
 /** Everything the UI needs to render a review. Sent by GET /api/review. */
 export interface ReviewPayload {
@@ -84,6 +85,17 @@ export interface ScopeBody {
   scope: DiffScope;
 }
 
+/** Body of POST /verdict. */
+export interface VerdictBody {
+  /** Indexes of the Claude review's findings you dismissed; the server remembers the last list sent. */
+  dismissed?: number[];
+}
+
+/** Response of POST /verdict; `verdict` is null for a merged or closed PR/MR. */
+export interface VerdictResponse {
+  verdict: MergeVerdict | null;
+}
+
 /** Body of POST /api/react. */
 export interface ReactBody {
   commentId: string;
@@ -131,4 +143,6 @@ export interface QueueEntry {
   status: QueueStatus;
   /** URL of the review posted from this session, once submitted. */
   submitted?: string;
+  /** Whether it can be merged, once the review is ready; absent for merged or closed ones. */
+  verdict?: MergeLevel;
 }

@@ -3,6 +3,16 @@ export type HostKind = "github" | "gitlab" | "local";
 /** Normalized PR/MR lifecycle state. */
 export type PullState = "open" | "draft" | "merged" | "closed";
 
+/** What the host itself says about merging the PR/MR. */
+export interface MergeSignals {
+  /** CI on the head commit. "none": no checks or pipeline configured. */
+  ci: "passing" | "failing" | "pending" | "none";
+  /** Names of the failed checks or jobs, for the reason line; empty unless `ci` is "failing". */
+  failedChecks: string[];
+  /** Whether the branch merges into the base. "unknown" while the host is still working it out. */
+  conflicts: "none" | "conflicting" | "unknown";
+}
+
 export interface PullMeta {
   host: HostKind;
   /** PR number (GitHub) or MR iid (GitLab) */
@@ -17,6 +27,8 @@ export interface PullMeta {
   state: PullState;
   /** PR/MR description as markdown; "" when there is none. */
   description: string;
+  /** CI and conflicts as the host reports them; absent for local reviews or when it couldn't be read. */
+  merge?: MergeSignals;
 }
 
 /** A drafted inline comment, anchored to a line in the new (right) side of the diff. */

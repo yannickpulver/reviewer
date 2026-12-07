@@ -4,6 +4,7 @@ import type {
   ArchitectReview,
   DiffScope,
   FileContext,
+  MergeVerdict,
   QueueEntry,
   Reaction,
   RefreshResponse,
@@ -11,6 +12,8 @@ import type {
   ReviewApiResponse,
   ReviewComment,
   ReviewPayload,
+  VerdictBody,
+  VerdictResponse,
 } from "./types";
 
 export async function getQueue(): Promise<QueueEntry[]> {
@@ -72,6 +75,10 @@ export function createApi(slot: number) {
     /** The Jira acceptance-criteria check; null when the PR/MR names no ticket. */
     runAcCheck: async (force = false): Promise<AcCheck | null> =>
       (await post<{ check: AcCheck | null }>(`/ac-check${force ? "?force=1" : ""}`, "Ticket check")).check,
+
+    /** Whether the PR/MR can be merged; null once it is merged or closed. Fails (409) until the review is ready. */
+    getVerdict: async (dismissed: number[]): Promise<MergeVerdict | null> =>
+      (await post<VerdictResponse>("/verdict", "Verdict", { dismissed } satisfies VerdictBody)).verdict,
 
     toggleReaction: async (
       commentId: string,

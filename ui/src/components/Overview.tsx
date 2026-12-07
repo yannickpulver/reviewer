@@ -1,11 +1,12 @@
 import { ArrowRight, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
-import type { Group, PullMeta } from "@/types";
+import type { Group, MergeVerdict, PullMeta } from "@/types";
 import { useApi } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cleanDescription, descriptionUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown";
+import { MergeVerdictBanner } from "./MergeVerdict";
 import { TicketCheck, ticketVisible, type AcState } from "./TicketCheck";
 
 interface Props {
@@ -19,6 +20,8 @@ interface Props {
   ticket: AcState;
   onRunTicketCheck: (force?: boolean) => void;
   onJump: (path: string, line: number) => void;
+  /** Whether it can be merged; null while not loaded or for a merged/closed PR/MR. */
+  verdict: MergeVerdict | null;
 }
 
 /** First page of a review: the PR/MR description and the groups to go through. */
@@ -32,6 +35,7 @@ export function Overview({
   ticket,
   onRunTicketCheck,
   onJump,
+  verdict,
 }: Props) {
   const api = useApi();
   const description = cleanDescription(meta.description).trim();
@@ -67,6 +71,8 @@ export function Overview({
         </p>
         {scopeSwitch && <div className="max-w-sm">{scopeSwitch}</div>}
       </div>
+
+      {verdict && <MergeVerdictBanner verdict={verdict} onJump={onJump} />}
 
       {/* Wide: description and groups on the left, the ticket beside them. Narrow: stacked. */}
       <div className="@container">
