@@ -167,3 +167,83 @@ describe("GitHubHost.fetchImage", () => {
     }
   });
 });
+
+describe("GitHubHost merge signals", () => {
+  const VIEW = JSON.stringify({
+    number: 7, title: "t", author: { login: "a" }, url: "u",
+    baseRefName: "main", headRefName: "f", headRefOid: "sha",
+    state: "OPEN", isDraft: false,
+  });
+
+  /** Fetches with the given `mergeable,statusCheckRollup` answer and returns `meta.merge`. */
+  async function mergeFor(signals: object) {
+    const { run } = recorder({
+      "mergeable,statusCheckRollup": JSON.stringify(signals),
+      "pr view": VIEW,
+    });
+    return (await new GitHubHost(7, "org/repo", run).fetch()).meta.merge;
+  }
+
+  const pass = { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" };
+
+  it("reports failing checks by name, from check runs and commit statuses", async () => {
+    expect(
+      await mergeFor({
+        mergeable: "MERGEABLE",
+        statusCheckRollup: [
+          pass,
+          { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+          { __typename: "CheckRun", name: "e2e", status: "IN_PROGRESS", conclusion: "" },
+          { __typename: "StatusContext", context: "ci/prow", state: "ERROR" },
+          { __typename: "CheckRun", name: "deploy", status: "COMPLETED", conclusion: "CANCELLED" },
+        ],
+      }),
+    ).toEqual({ ci: "failing", failedChecks: ["lint", "ci/prow", "deploy"], conflicts: "none" });
+  });
+
+  it("is pending while any check is unfinished", async () => {
+    for (const unfinished of [
+      { __typename: "CheckRun", name: "e2e", status: "QUEUED", conclusion: "" },
+      { __typename: "StatusContext", context: "ci/prow", state: "PENDING" },
+    ]) {
+      expect((await mergeFor({ mergeable: "MERGEABLE", statusCheckRollup: [pass, unfinished] }))?.ci)
+        .toBe("pending");
+    }
+  });
+
+  it("passes when every check passed, counting skipped and neutral as passed", async () => {
+    expect(
+      await mergeFor({
+        mergeable: "MERGEABLE",
+        statusCheckRollup: [
+          pass,
+          { __typename: "CheckRun", name: "docs", status: "COMPLETED", conclusion: "SKIPPED" },
+          { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "NEUTRAL" },
+          { __typename: "StatusContext", context: "ci/prow", state: "SUCCESS" },
+        ],
+      }),
+    ).toEqual({ ci: "passing", failedChecks: [], conflicts: "none" });
+  });
+
+  it("reports no CI when there are no checks", async () => {
+    expect((await mergeFor({ mergeable: "MERGEABLE", statusCheckRollup: [] }))?.ci).toBe("none");
+  });
+
+  it("maps mergeable to conflicts", async () => {
+    expect((await mergeFor({ mergeable: "CONFLICTING", statusCheckRollup: [] }))?.conflicts)
+      .toBe("conflicting");
+    expect((await mergeFor({ mergeable: "UNKNOWN", statusCheckRollup: [] }))?.conflicts)
+      .toBe("unknown");
+  });
+
+  it("still fetches the PR when the signals call fails, just without merge", async () => {
+    const { run: base } = recorder({ "pr view": VIEW });
+    const run: Runner = async (cmd, args, input) => {
+      if (args.join(" ").includes("statusCheckRollup")) throw new Error("no checks access");
+      return base(cmd, args, input);
+    };
+    const { meta } = await new GitHubHost(7, "org/repo", run).fetch();
+    expect(meta.title).toBe("t");
+    expect(meta.merge).toBeUndefined();
+  });
+});

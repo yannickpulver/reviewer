@@ -70,6 +70,62 @@ export interface PullMeta {
   state: PullState;
   /** PR/MR description as markdown; "" when there is none. */
   description: string;
+  /** CI and conflicts as the host reports them; absent for local reviews or when it couldn't be read. */
+  merge?: MergeSignals;
+}
+
+/** What the host itself says about merging the PR/MR. */
+export interface MergeSignals {
+  ci: "passing" | "failing" | "pending" | "none";
+  failedChecks: string[];
+  conflicts: "none" | "conflicting" | "unknown";
+}
+
+/**
+ * - ready: nothing stands in the way of merging
+ * - notes: mergeable, with remarks worth a look
+ * - blocked: at least one reason not to merge yet
+ * - pending: nothing blocks so far, but a check is still running
+ */
+export type MergeLevel = "ready" | "notes" | "blocked" | "pending";
+
+export type MergeReasonKind =
+  | "finding"
+  | "criterion"
+  | "threads"
+  | "ci"
+  | "conflicts"
+  | "draft"
+  | "no-review";
+
+export interface MergeReason {
+  kind: MergeReasonKind;
+  blocking: boolean;
+  /** One short line, shown as is. */
+  text: string;
+  /** Where to jump, for findings and criteria anchored in the diff. */
+  path?: string;
+  line?: number;
+}
+
+/** The answer to "can this be merged?", derived from the checks without another Claude call. */
+export interface MergeVerdict {
+  level: MergeLevel;
+  /** Blocking reasons first. */
+  reasons: MergeReason[];
+  /** Checks still running ("Claude review", "Ticket check"); more reasons may follow. */
+  waiting: string[];
+}
+
+/** Body of POST /verdict. */
+export interface VerdictBody {
+  /** Indexes of the Claude review's findings you dismissed; the server remembers the last list sent. */
+  dismissed?: number[];
+}
+
+/** Response of POST /verdict; `verdict` is null for a merged or closed PR/MR. */
+export interface VerdictResponse {
+  verdict: MergeVerdict | null;
 }
 
 export type DiffScope = "full" | "since-last-review";
@@ -136,6 +192,8 @@ export interface QueueEntry {
   status: QueueStatus;
   /** URL of the review posted from this session, once submitted. */
   submitted?: string;
+  /** Whether it can be merged, once the review is ready; absent for merged or closed ones. */
+  verdict?: MergeLevel;
 }
 
 export interface BuildingState {

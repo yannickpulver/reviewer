@@ -36,7 +36,7 @@ function parseArgs(argv: string[]): Args {
   let model: string | undefined;
   let local = false;
   let base: string | undefined;
-  let architect = false;
+  let architect = true;
   let queue = false;
   let ticket = true;
   for (let i = 0; i < argv.length; i++) {
@@ -46,7 +46,8 @@ function parseArgs(argv: string[]): Args {
     else if (a === "--base") base = argv[++i];
     else if (a === "--port") port = Number(argv[++i]);
     else if (a === "--model") model = argv[++i];
-    else if (a === "--architect") architect = true;
+    else if (a === "--architect") architect = true; // the default; still accepted
+    else if (a === "--no-architect") architect = false;
     else if (a === "--queue") queue = true;
     else if (a === "--no-ticket") ticket = false;
     else if (a === "-h" || a === "--help") {
@@ -185,8 +186,8 @@ Options:
   --base <ref>         base to diff against for --local (default: origin/HEAD, else main/master)
   --queue              open every PR/MR requesting your review; the next ones load
                        in the background while you review the current one
-  --architect          run the Claude architect review in parallel with grouping;
-                       inside the repo it also checks the project's conventions
+  --no-architect       skip the Claude review (it runs by default, in parallel with
+                       grouping; inside the repo it also checks the project's conventions)
   --no-ticket          skip the Jira acceptance-criteria check (needs acli; runs
                        when the branch, title or description names a ticket)
   --port <n>           bind to a specific port (default: free ephemeral port)
@@ -195,7 +196,10 @@ Options:
   -h, --help           show this help`);
 }
 
-/** How many reviews fetch + group at once; the rest wait their turn. */
+/**
+ * How many reviews load at once (fetch, grouping, Claude review, ticket check);
+ * the rest wait their turn.
+ */
 const PRELOAD_CONCURRENCY = 2;
 
 async function main() {
@@ -262,9 +266,12 @@ async function runPipeline(
   const label = meta.host === "local" ? `local ${meta.headRef}` : `${meta.host} #${meta.id}`;
   log(`  ${label}: "${meta.title}" — ${fileCount} file(s)`);
 
+  // The Claude review and ticket check run alongside grouping; the pipeline
+  // waits for them at the end, so a queue worker loads one review at a time.
+  const checks: Promise<void>[] = [];
   if (args.architect) {
-    log("→ Starting architect review (in parallel)…");
-    server.startArchitect(diffText, diff.files);
+    log("→ Starting Claude review (in parallel)…");
+    checks.push(server.startArchitect(diffText, diff.files));
   }
 
   if (existingComments.length) {
@@ -288,19 +295,24 @@ async function runPipeline(
     },
     diffText,
   );
-  if (args.ticket) server.startAcCheck();
+  if (args.ticket) checks.push(server.startAcCheck());
 
-  log("→ Grouping with Claude…");
-  const grouping = await groupDiff(diff, diffText, {
-    model: args.model,
-    onProgress: (completed, batches) => {
-      if (batches > 1) log(`  batch ${completed}/${batches}`);
-    },
-  });
-  log(`  ${grouping.groups.length} group(s)` +
-    (grouping.ungrouped.length ? `, ${grouping.ungrouped.length} ungrouped hunk(s)` : ""));
-
-  server.setGrouping(grouping);
+  try {
+    log("→ Grouping with Claude…");
+    const grouping = await groupDiff(diff, diffText, {
+      model: args.model,
+      onProgress: (completed, batches) => {
+        if (batches > 1) log(`  batch ${completed}/${batches}`);
+      },
+    });
+    log(`  ${grouping.groups.length} group(s)` +
+      (grouping.ungrouped.length ? `, ${grouping.ungrouped.length} ungrouped hunk(s)` : ""));
+    server.setGrouping(grouping);
+  } finally {
+    // Both settle without throwing: a failed check shows in the UI, not here.
+    // Waiting even when grouping failed keeps the number of claude processes bounded.
+    await Promise.all(checks);
+  }
 }
 
 main().catch((err) => {

@@ -4,6 +4,7 @@ import type {
   ExistingComment,
   FetchResult,
   Host,
+  MergeSignals,
   PullMeta,
   PullState,
   Reaction,
@@ -59,6 +60,38 @@ interface GlabMr {
   state: string;
   draft?: boolean;
   work_in_progress?: boolean;
+  /** The MR's latest pipeline; `project_id` is the fork's for fork MRs. */
+  head_pipeline?: { id: number; project_id?: number; status: string } | null;
+  /** Only true once GitLab checked the merge (`merge_status` is cannot_be_merged). */
+  has_conflicts?: boolean;
+  detailed_merge_status?: string;
+  merge_status?: string;
+}
+
+/** Finished pipeline states; everything else (created, pending, running, manual, …) is still pending. */
+const PIPELINE_CI: Record<string, MergeSignals["ci"]> = {
+  success: "passing",
+  skipped: "passing",
+  failed: "failing",
+  canceled: "failing",
+  canceling: "failing",
+};
+
+function glCi(mr: GlabMr): MergeSignals["ci"] {
+  const p = mr.head_pipeline;
+  if (!p) return "none";
+  return PIPELINE_CI[p.status] ?? "pending";
+}
+
+/** Merge-check states where GitLab hasn't worked out conflicts yet. */
+const MERGE_UNCHECKED = new Set(["unchecked", "checking", "preparing", "cannot_be_merged_recheck"]);
+
+function glConflicts(mr: GlabMr): MergeSignals["conflicts"] {
+  if (mr.has_conflicts || mr.detailed_merge_status === "conflict") return "conflicting";
+  if ([mr.detailed_merge_status, mr.merge_status].some((s) => s && MERGE_UNCHECKED.has(s))) {
+    return "unknown";
+  }
+  return mr.has_conflicts === false ? "none" : "unknown";
 }
 
 /** Map GitLab's state (opened/closed/merged/locked) + draft flag to a normalized state. */
@@ -114,7 +147,31 @@ export class GitLabHost implements Host {
       state: glState(mr),
       description: mr.description ?? "",
     };
-    return { meta, diffText: diff.stdout, comments: await this.fetchComments() };
+    const [comments, merge] = await Promise.all([this.fetchComments(), this.mergeSignals(mr)]);
+    meta.merge = merge;
+    return { meta, diffText: diff.stdout, comments };
+  }
+
+  /** CI and conflicts from the MR we already loaded; only the failed job names need another call. */
+  private async mergeSignals(mr: GlabMr): Promise<MergeSignals> {
+    const ci = glCi(mr);
+    const failedChecks =
+      ci === "failing" && mr.head_pipeline ? await this.failedJobs(mr.head_pipeline) : [];
+    return { ci, failedChecks, conflicts: glConflicts(mr) };
+  }
+
+  /** Names of the jobs that failed the pipeline (allowed failures don't). Best-effort. */
+  private async failedJobs(p: { id: number; project_id?: number }): Promise<string[]> {
+    try {
+      const project = p.project_id ?? this.projectPath;
+      const res = await this.run("glab", [
+        "api", `projects/${project}/pipelines/${p.id}/jobs?scope[]=failed&per_page=100`,
+      ]);
+      const jobs = JSON.parse(res.stdout) as Array<{ name: string; allow_failure?: boolean }>;
+      return [...new Set(jobs.filter((j) => !j.allow_failure).map((j) => j.name))];
+    } catch {
+      return [];
+    }
   }
 
   private async fetchComments(): Promise<ExistingComment[]> {

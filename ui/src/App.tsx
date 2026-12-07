@@ -4,6 +4,7 @@ import type { QueueEntry } from "./types";
 import { getQueue } from "./api";
 import { cn } from "@/lib/utils";
 import { Centered, Review } from "./Review";
+import { MERGE_LEVELS } from "./components/MergeVerdict";
 
 /**
  * The queued reviews. The server preloads them in the background; a review
@@ -99,7 +100,7 @@ function QueueBar({
           key={e.slot}
           type="button"
           onClick={() => onSelect(e.slot)}
-          title={`${e.title} — ${e.author}`}
+          title={`${e.title} — ${e.author}${!e.submitted && e.verdict ? `\n${MERGE_LEVELS[e.verdict].label}` : ""}`}
           className={cn(
             "flex max-w-64 shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors",
             e.slot === current
@@ -126,6 +127,16 @@ function QueueStatusIcon({ entry }: { entry: QueueEntry }) {
     case "error":
       return <AlertTriangle className="size-3.5 shrink-0 text-red-600" />;
     case "ready":
-      return <Circle className="size-3.5 shrink-0" />;
+      // A filled dot for the merge verdict, so it never reads as the "submitted" check.
+      return entry.verdict ? (
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          <span
+            className={cn("size-2 rounded-full", MERGE_LEVELS[entry.verdict].dot)}
+            aria-label={MERGE_LEVELS[entry.verdict].label}
+          />
+        </span>
+      ) : (
+        <Circle className="size-3.5 shrink-0" />
+      );
   }
 }

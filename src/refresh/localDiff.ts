@@ -11,6 +11,8 @@ export interface RefreshedDiff {
   ahead: number;
   /** Only set on the remote path, where comments are refetched alongside the diff. */
   comments?: ExistingComment[];
+  /** Only set on the remote path: the PR/MR as the host reports it now (state, head, CI, conflicts). */
+  meta?: PullMeta;
 }
 
 /**
@@ -35,8 +37,8 @@ export async function refreshDiff(
   const local = await localDiffForPull(meta, run);
   if (local) return local;
 
-  const { diffText, comments } = await host.fetch();
-  return { diffText, source: "remote", ahead: 0, comments };
+  const fresh = await host.fetch();
+  return { diffText: fresh.diffText, source: "remote", ahead: 0, comments: fresh.comments, meta: fresh.meta };
 }
 
 /** Local diff for a PR/MR, or null when the worktree isn't that PR's head. */

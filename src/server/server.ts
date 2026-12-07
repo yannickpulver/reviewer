@@ -17,6 +17,7 @@ import {
 } from "../refresh/remap.js";
 import { acCheck, type AcCheck } from "../review/acCheck.js";
 import { architectReview, type ArchitectReview } from "../review/architect.js";
+import { mergeVerdict, type CheckState, type MergeVerdict } from "../review/mergeVerdict.js";
 import { reviewedRepoRoot } from "../review/repo.js";
 import { askClaude, type AskInput } from "./ask.js";
 import { findUiDist } from "./paths.js";
@@ -33,6 +34,8 @@ import type {
   ReviewPayload,
   ScopeBody,
   SubmitBody,
+  VerdictBody,
+  VerdictResponse,
 } from "./payload.js";
 
 const MIME: Record<string, string> = {
@@ -68,10 +71,16 @@ export interface SessionHandle {
   /** Swaps the real grouping in once Claude returns, unless a refresh moved on. */
   setGrouping: (grouping: Grouping) => void;
   setError: (message: string) => void;
-  /** Kick off the architect review early (e.g. in parallel with grouping). */
-  startArchitect: (diffText: string, files: DiffFile[]) => void;
-  /** Look up the PR/MR's Jira ticket and check its acceptance criteria against the diff. */
-  startAcCheck: () => void;
+  /**
+   * Kick off the architect review early (e.g. in parallel with grouping).
+   * Settles once it's done or failed, so a queue can wait for it; never rejects.
+   */
+  startArchitect: (diffText: string, files: DiffFile[]) => Promise<void>;
+  /**
+   * Look up the PR/MR's Jira ticket and check its acceptance criteria against
+   * the diff. Settles like `startArchitect`; never rejects.
+   */
+  startAcCheck: () => Promise<void>;
 }
 
 export interface ServerHandle extends RunningServer {
@@ -104,12 +113,16 @@ export function applyGrouping(
   return { state: { ...rest, grouping, rev: state.rev + 1 }, dropped: false };
 }
 
-/** One row of GET /api/queue: the picker's label until the review's own meta is in. */
+/**
+ * One row of GET /api/queue: the picker's label until the review's own meta is
+ * in, and the merge verdict's level once the review is ready.
+ */
 export function queueEntry(
   slot: number,
   label: QueueItem["label"],
   state: ReviewApiResponse,
   submitted: string | null,
+  verdict: MergeVerdict | null = null,
 ): QueueEntry {
   const meta = state.status === "ready" ? state.meta : undefined;
   const status: QueueStatus =
@@ -127,6 +140,7 @@ export function queueEntry(
     author: meta?.author ?? label?.author ?? "",
     status,
     ...(submitted ? { submitted } : {}),
+    ...(state.status === "ready" && verdict ? { verdict: verdict.level } : {}),
   };
 }
 
@@ -150,7 +164,9 @@ export function startServer(
 
   app.get("/api/queue", (c) =>
     c.json(
-      sessions.map((s, slot) => queueEntry(slot, items[slot]!.label, s.state(), s.submitted())),
+      sessions.map((s, slot) =>
+        queueEntry(slot, items[slot]!.label, s.state(), s.submitted(), s.verdict()),
+      ),
     ),
   );
 
@@ -191,6 +207,15 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   let architectPromise: Promise<ArchitectReview> | null = null;
   // The settled review, kept so a refresh can re-anchor its findings in place.
   let architectResult: ArchitectReview | null = null;
+  // Where the architect review and the AC check stand, for the merge verdict.
+  // The architect's result is read from `architectResult`, which a refresh re-anchors.
+  let architectStatus: CheckState<ArchitectReview>["status"] = "off";
+  let acState: CheckState<AcCheck | null> = { status: "off" };
+  // Bumped per launch, so a run that was superseded (forced rerun) can't overwrite the newer one.
+  let architectRun = 0;
+  let acRun = 0;
+  // Findings the reviewer dismissed in the UI (indexes into the architect's findings).
+  let dismissed: number[] = [];
   let refreshing: Promise<RefreshResponse> | null = null;
   let switching: Promise<ReviewPayload> | null = null;
   // While showing only what's new since your last review, the whole diff is
@@ -221,14 +246,22 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
 
   const launchArchitect = (dt: string, files: DiffFile[]) => {
     repoRoot ??= reviewedRepoRoot(files).catch(() => null);
+    const run = ++architectRun;
+    architectStatus = "running";
     architectPromise = repoRoot
       .then((root) => architectReview(dt, files, reviewOptions.model, root ?? undefined))
       .then((review) => {
-        architectResult = review;
+        if (run === architectRun) {
+          architectResult = review;
+          architectStatus = "done";
+        }
         return review;
       })
       .catch((err) => {
-        architectPromise = null; // don't cache failures — let the next click retry
+        if (run === architectRun) {
+          architectPromise = null; // don't cache failures — let the next click retry
+          architectStatus = "failed";
+        }
         throw err;
       });
     return architectPromise;
@@ -240,11 +273,35 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     if (state.status !== "ready") throw new Error("Review not ready yet");
     const { meta, files } = state;
     repoRoot ??= reviewedRepoRoot(files).catch(() => null);
-    acPromise = repoRoot.then((root) => acCheck(meta, diffText, files, reviewOptions.model, root ?? undefined)).catch((err) => {
-      acPromise = null;
-      throw err;
-    });
+    const run = ++acRun;
+    acState = { status: "running" };
+    acPromise = repoRoot
+      .then((root) => acCheck(meta, diffText, files, reviewOptions.model, root ?? undefined))
+      .then((check) => {
+        if (run === acRun) acState = { status: "done", result: check };
+        return check;
+      })
+      .catch((err) => {
+        if (run === acRun) {
+          acPromise = null;
+          acState = { status: "failed" };
+        }
+        throw err;
+      });
     return acPromise;
+  };
+
+  /** The merge verdict as of now; null until the review is ready, or for a merged/closed PR/MR. */
+  const verdict = (): MergeVerdict | null => {
+    if (state.status !== "ready") return null;
+    return mergeVerdict({
+      meta: state.meta,
+      existingComments: state.existingComments,
+      architect:
+        architectStatus === "done" ? { status: "done", result: architectResult! } : { status: architectStatus },
+      acCheck: acState,
+      dismissed,
+    });
   };
 
   // The rev the pending grouping was computed against; a refresh past it makes
@@ -290,6 +347,8 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     };
 
     const { status: _status, groupingPending: _wasPending, ...rest } = prev;
+    // The remote path brings the PR/MR as the host sees it now: new CI results, conflicts.
+    if (refreshed.meta) rest.meta = refreshed.meta;
     // A grouping that landed mid-refresh was dropped, but it cleared the pending
     // marker on the live state — honour that rather than the snapshot we started
     // from, or the spinner would never go away.
@@ -458,6 +517,8 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   app.post("/architect-review", async (c) => {
     if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
     const force = c.req.query("force") === "1";
+    // A rerun numbers its findings anew, so earlier dismissals no longer match.
+    if (force) dismissed = [];
     const promise =
       force || !architectPromise ? launchArchitect(diffText, state.files) : architectPromise;
     try {
@@ -477,6 +538,15 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     } catch (err) {
       return c.json({ error: (err as Error).message }, 502);
     }
+  });
+
+  app.post("/verdict", async (c) => {
+    if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
+    // The body is optional: without one, the verdict uses the dismissals sent last.
+    const body = (await c.req.json().catch(() => ({}))) as VerdictBody | null;
+    if (Array.isArray(body?.dismissed)) dismissed = body.dismissed.filter(Number.isInteger);
+    const res: VerdictResponse = { verdict: verdict() };
+    return c.json(res);
   });
 
   app.post("/refresh", async (c) => {
@@ -516,15 +586,21 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     },
     startArchitect: (dt, files) => {
       diffText = dt;
-      if (!architectPromise) launchArchitect(dt, files);
+      return settled(architectPromise ?? launchArchitect(dt, files));
     },
-    startAcCheck: () => {
-      // Errors surface when the UI asks for the result.
-      if (!acPromise) launchAcCheck().catch(() => {});
-    },
+    // Errors surface when the UI asks for the result.
+    startAcCheck: () => settled(acPromise ?? launchAcCheck()),
   };
 
-  return { app, handle, state: () => state, submitted: () => submitted };
+  return { app, handle, state: () => state, submitted: () => submitted, verdict };
+}
+
+/** Resolves once `p` settles, either way. */
+function settled(p: Promise<unknown>): Promise<void> {
+  return p.then(
+    () => {},
+    () => {},
+  );
 }
 
 /** File text → lines, without the empty one after a trailing newline. */

@@ -5,12 +5,14 @@ import type {
   BuildStep,
   DiffScope,
   Group,
+  MergeVerdict,
   ReviewAction,
   ReviewComment,
   ReviewPayload,
 } from "./types";
 import { ApiContext, createApi } from "./api";
 import { indexHunks, lineKey, remapDrafts, searchFiles } from "./lib/diff";
+import { suggestedAction } from "./lib/verdict";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -43,7 +45,8 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   const [overview, setOverview] = useState(true);
   const [reviewed, setReviewed] = useState<Set<number>>(new Set());
   const [summary, setSummary] = useState("");
-  const [action, setAction] = useState<ReviewAction>("comment");
+  // The submit action the reviewer chose; until then the merge verdict suggests one.
+  const [pickedAction, setPickedAction] = useState<ReviewAction | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -63,6 +66,9 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   const [ticket, setTicket] = useState<AcState>({ status: "idle" });
   const [adoptedFindings, setAdoptedFindings] = useState<Set<number>>(new Set());
   const [dismissedFindings, setDismissedFindings] = useState<Set<number>>(new Set());
+  // Whether the PR/MR can be merged; null until loaded, or for a merged/closed one.
+  const [merge, setMerge] = useState<MergeVerdict | null>(null);
+  const action = pickedAction ?? suggestedAction(merge);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -198,6 +204,34 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     [architect, adoptedFindings, dismissedFindings],
   );
 
+  // Ask the server for the merge verdict whenever something it depends on
+  // changes, and keep asking while a check still runs. A failed fetch keeps the
+  // last verdict; the next trigger tries again.
+  const dismissedList = [...dismissedFindings].sort((a, b) => a - b);
+  const dismissedKey = dismissedList.join(",");
+  useEffect(() => {
+    if (!payload) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    async function load() {
+      try {
+        const next = await api.getVerdict(dismissedList);
+        if (cancelled) return;
+        failures = 0;
+        setMerge(next);
+        if (next?.waiting.length) timer = setTimeout(load, 2500);
+      } catch {
+        if (!cancelled && ++failures < 3) timer = setTimeout(load, 2500);
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [payload === null, payload?.rev, architect.status, ticket.status, dismissedKey]);
+
   const findingsByLine = useMemo(() => {
     const m = new Map<string, ArchitectFindingView[]>();
     for (const f of liveFindings) {
@@ -229,13 +263,17 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   );
 
   async function runArchitect(force = false, keepDecisions = false) {
-    setArchitect({ status: "loading" });
-    try {
-      const review = await api.runArchitectReview(force);
-      setArchitect({ status: "done", review });
-      if (keepDecisions) return; // refresh re-anchors findings in place, order unchanged
+    // A new review numbers its findings afresh, so old ids would hide or dismiss
+    // the wrong ones. Clear them right away, so the verdict fetch this triggers
+    // doesn't send them back to the server, which clears its copy on a forced run.
+    // A refresh (keepDecisions) re-anchors findings in place, order unchanged.
+    if (!keepDecisions) {
       setAdoptedFindings(new Set());
       setDismissedFindings(new Set());
+    }
+    setArchitect({ status: "loading" });
+    try {
+      setArchitect({ status: "done", review: await api.runArchitectReview(force) });
     } catch (e) {
       setArchitect({ status: "error", message: (e as Error).message });
     }
@@ -512,6 +550,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
                 ticket={ticket}
                 onRunTicketCheck={runTicketCheck}
                 onJump={jumpToLine}
+                verdict={merge}
               />
             ) : current ? (
               <SectionContent
@@ -550,7 +589,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
             summary={summary}
             setSummary={setSummary}
             action={action}
-            setAction={setAction}
+            setAction={setPickedAction}
             submitting={submitting}
             error={submitError}
             onConfirm={doSubmit}

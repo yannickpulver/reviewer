@@ -68,7 +68,7 @@ Options:
 | Flag         | Description                                  |
 |--------------|----------------------------------------------|
 | `--queue`    | Review every PR/MR requesting your review, one after another |
-| `--architect` | Start the Claude review right away (otherwise: button in the sidebar) |
+| `--no-architect` | Skip the Claude review, which otherwise starts with every review |
 | `--no-ticket` | Skip the Jira ticket check |
 | `--port <n>` | Bind a specific port (default: free port)    |
 | `--no-open`  | Don't open the browser automatically         |
@@ -88,6 +88,34 @@ Existing reviewer comments are shown inline (read-only). Hover a line and click 
 comment icon to draft your own note. Click **Submit review** to post all comments at
 once as a single review, choosing a verdict — **Comment**, **Approve**, or **Request
 changes** — with an optional overall summary.
+
+### Merge verdict
+
+The Overview opens with the answer to "can this be merged?": **Ready to merge**,
+**Ready to merge, with notes** or **Not ready to merge**, followed by the
+reasons. Click a reason that names a file to jump to the line.
+
+```
+Claude review ─┐
+Jira ticket   ─┤
+CI, conflicts ─┼─▶ rules ─▶ verdict + reasons
+open threads  ─┤
+draft         ─┘
+```
+
+| Blocks the merge | Shown as a note |
+|------------------|-----------------|
+| **Important** finding | **Design** or **Convention** finding |
+| Criterion **missing** or **partly** met | CI still running |
+| Failing CI, conflicts with the base branch | Claude review or ticket check didn't run |
+| Open review threads, draft | Host didn't report CI and conflicts |
+
+Nits and pre-existing bugs leave the verdict alone, and so does a finding you
+dismiss. A refresh updates it: findings whose line is gone drop out, and a
+refetch from the host brings the latest CI results.
+
+The submit dialog starts on the matching action: **Approve** when ready,
+**Request changes** when a finding or a criterion blocks, **Comment** otherwise.
 
 ### Jira ticket check
 
@@ -114,8 +142,8 @@ Needs the [Atlassian CLI](https://developer.atlassian.com/cloud/acli/), logged i
 
 ### Claude review and project conventions
 
-**Claude review** in the sidebar (or `--architect`) runs an independent review
-of the diff. Started inside a checkout of the reviewed repo, Claude also reads
+The **Claude review** starts with every review and looks at the diff
+independently (skip it with `--no-architect`, then start it from the sidebar). Started inside a checkout of the reviewed repo, Claude also reads
 the project with read-only tools (`Read`, `Grep`, `Glob`), starting with
 `CLAUDE.md`/`AGENTS.md` and comparable files. Code that doesn't follow the
 project's way gets a **Convention** finding that names the file showing how
@@ -136,6 +164,7 @@ cached data or old app versions, only counts once the product is released.
 `reviewer --queue` (or `a` in the picker) opens every open PR/MR that requests
 your review on one page. A bar on top lists them. The first one shows up right
 away, and the next ones fetch and group in the background while you review.
+A dot per PR/MR shows its merge verdict: green, amber or red.
 After submitting, **Next review** jumps to the next one still waiting.
 Stacked PRs/MRs come bottom-first, with the ones built on top right after.
 Drafts stay put when you switch between PRs.

@@ -59,6 +59,7 @@ describe("refreshDiff", () => {
     expect(res.diffText).toContain("local.ts");
     expect(res.ahead).toBe(2);
     expect(res.comments).toBeUndefined();
+    expect(res.meta).toBeUndefined();
   });
 
   it("falls back to the branch name when the PR head commit isn't here (amend/rebase)", async () => {
@@ -83,6 +84,21 @@ describe("refreshDiff", () => {
     expect(res.source).toBe("remote");
     expect(res.diffText).toBe(REMOTE_DIFF);
     expect(res.comments).toHaveLength(1);
+  });
+
+  it("returns the host's current meta on the remote path, so new CI results show up", async () => {
+    const fresh: PullMeta = {
+      ...META,
+      headSha: "NEWHEAD",
+      merge: { ci: "failing", failedChecks: ["test"], conflicts: "none" },
+    };
+    const host: Host = { ...fakeHost(), fetch: async () => ({ meta: fresh, diffText: REMOTE_DIFF, comments: [] }) };
+    const res = await refreshDiff(
+      host,
+      META,
+      fakeRun({ "rev-parse --abbrev-ref": "some-other-branch\n" }, ["--is-ancestor"]),
+    );
+    expect(res.meta).toEqual(fresh);
   });
 
   it("uses the host when the base branch isn't available locally", async () => {

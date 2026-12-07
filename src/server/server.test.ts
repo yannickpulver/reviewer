@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import type { Grouping } from "../group/types.js";
-import type { Host } from "../host/types.js";
+import type { Host, MergeSignals } from "../host/types.js";
 import { applyGrouping, queueEntry, startServer } from "./server.js";
-import type { QueueEntry, ReadyState, ReviewPayload } from "./payload.js";
+import type { QueueEntry, ReadyState, ReviewPayload, VerdictResponse } from "./payload.js";
 import { parseUnifiedDiff } from "../diff/parse.js";
+import type { MergeVerdict } from "../review/mergeVerdict.js";
 
 const FALLBACK: Grouping = {
   groups: [{ title: "All changes", importance: "medium", summary: "", hunks: ["a.ts:H0"] }],
@@ -93,6 +94,72 @@ describe("queueEntry", () => {
   it("marks errors and submitted reviews", () => {
     expect(queueEntry(0, label, { status: "error", message: "x" }, null).status).toBe("error");
     expect(queueEntry(0, label, readyState(1, false), "https://pr").submitted).toBe("https://pr");
+  });
+
+  it("carries the verdict's level once the review is ready", () => {
+    const blocked: MergeVerdict = { level: "blocked", reasons: [], waiting: [] };
+    expect(queueEntry(0, label, readyState(1, false), null, blocked).verdict).toBe("blocked");
+    expect(queueEntry(0, label, readyState(1, false), null, null)).not.toHaveProperty("verdict");
+    expect(queueEntry(0, label, { status: "building", step: "fetching" }, null, blocked)).not.toHaveProperty(
+      "verdict",
+    );
+  });
+});
+
+describe("POST /verdict", () => {
+  const DIFF = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+  // A branch name no local checkout has, so a refresh goes to the host.
+  const meta = { ...readyState(0, false).meta, host: "github" as const, headRef: "no-such-branch-for-verdict" };
+
+  it("answers from the review's state, follows a refresh, and shows in the queue", async () => {
+    let merge: MergeSignals = { ci: "passing", failedChecks: [], conflicts: "none" };
+    const host: Host = {
+      kind: "github",
+      fetch: async () => ({ meta: { ...meta, merge }, diffText: DIFF, comments: [] }),
+      postReview: async () => ({ url: "" }),
+    };
+    const server = await startServer([{ host }]);
+    const post = (path: string, body?: unknown) =>
+      fetch(`${server.url}/api/s/0/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    try {
+      expect((await post("verdict")).status).toBe(409);
+
+      const { status: _s, rev: _r, ...payload } = readyState(0, false);
+      server.sessions[0]!.setPayload(
+        {
+          ...payload,
+          meta: { ...meta, merge },
+          files: parseUnifiedDiff(DIFF).files,
+          existingComments: [
+            { id: "1", path: "a.ts", line: 1, author: "bob", body: "?", resolved: false, reactions: [] },
+          ],
+        },
+        DIFF,
+      );
+
+      // No Claude review ran; the open thread blocks. Junk in `dismissed` is dropped, not an error.
+      const first = (await (await post("verdict", { dismissed: [0, "x", 1.5] })).json()) as VerdictResponse;
+      expect(first.verdict?.level).toBe("blocked");
+      expect(first.verdict?.reasons.map((r) => r.kind)).toEqual(["threads", "no-review"]);
+
+      // The refresh refetches comments (now none) and the host's CI result.
+      merge = { ...merge, ci: "failing", failedChecks: ["test"] };
+      expect((await post("refresh")).status).toBe(200);
+      const after = (await (await post("verdict")).json()) as VerdictResponse;
+      expect(after.verdict?.reasons.map((r) => r.text)).toEqual([
+        "CI is failing: test",
+        "Claude review didn't run: this covers only CI, threads and the ticket",
+      ]);
+
+      const queue = (await (await fetch(`${server.url}/api/queue`)).json()) as QueueEntry[];
+      expect(queue[0]!.verdict).toBe("blocked");
+    } finally {
+      await server.close();
+    }
   });
 });
 
