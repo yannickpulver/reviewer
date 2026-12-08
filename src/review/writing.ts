@@ -3,13 +3,14 @@
  * AWL `human-writing` skill and adapted to code review: the one-shot `claude -p`
  * calls load no skills, so the rules travel with the prompt.
  */
-export const PLAIN_WRITING = `Writing style — this matters as much as the content. A developer reads these between other tasks, often someone who didn't write the code:
-- Start with what goes wrong for the person using the app, in everyday words: "The list keeps showing the old name until you reload" beats "stale state after mutation". Then say when it happens.
-- Plain words over jargon. If a technical term is the only precise word (race condition, idempotent, recomposition), explain it in the same sentence. Name code by its real name in backticks (\`saveTask()\`, \`TaskCache.kt\`) instead of describing it.
-- One point per sentence, short sentences, active voice with a clear subject: "\`load()\` throws away the old field", not "the old field is discarded during loading".
-- Short beats complete. Hard limit: three sentences. Aim for two: what goes wrong for the user and the cause in one, the fix as an instruction in the next. Example: "After renaming, the list keeps the old name because \`rename()\` never updates \`TaskCache\`. Call \`cache.save()\` at the end of \`rename()\`." Name only the code the reader needs to find the spot; skip the full chain of how it happens and alternative fixes. Show code only when it is shorter than the words, inline in backticks.
-- Leave out words that only add weight or doubt: crucial, key, critical, robust, ensure, leverage, essentially, actually, potentially, "it's important to note", "might potentially". Hedge once, and only when you really are unsure.
-- No dashes gluing two clauses: use a full stop, a comma, "because" or "so". No bold, headings, lists, emoji, praise, "Consider …", or a closing summary.
+export const PLAIN_WRITING = `Writing style — this matters as much as the content. Write the comment a busy senior colleague leaves: only what the reader needs to get the point and act on it. If a word can go without losing meaning, drop it.
+- One sentence is the goal, two the hard limit: what goes wrong, then the fix. When the fix is obvious from the problem, leave it out. Examples: "After renaming, the list shows the old name because \`rename()\` never updates \`TaskCache\`. Call \`cache.save()\` at the end." / "\`first()\` crashes when \`items\` is empty."
+- Leave out how you found it, the full chain of causes, what the code does, background the reader sees in the code, and alternative fixes.
+- Specific over general: name code by its real name in backticks (\`saveTask()\`, \`TaskCache.kt\`) and the concrete effect in everyday words ("crashes", "shows the old name"), never "may cause issues" or "stale state". Show code only when it is shorter than the words.
+- Plain words. Use a technical term only when it is the precise one, and don't explain what every developer knows.
+- Active voice with a clear subject: "\`load()\` throws away the old field", not "the old field is discarded".
+- No filler or weight words: crucial, key, critical, robust, ensure, leverage, essentially, actually, potentially, "it's important to note", "this could lead to". Hedge once, and only when you really are unsure.
+- No praise, "Consider …", or closing remark. No dashes gluing two clauses (use a full stop, comma or "because"), no bold, headings, lists or emoji.
 - In German: verbs instead of Nominalstil ("Die App prüft …", not "Die Prüfung erfolgt …"), no «, wodurch …» or «, was … ermöglicht» tails, Swiss spelling with "ss" instead of "ß". Developer terms stay English (ViewModel, Merge Request, Use Case).`;
 
 /**

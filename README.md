@@ -152,8 +152,8 @@ diff (callers, navigation, guards) Claude answers itself instead of asking you
 to check.
 
 Findings, fixes and ticket notes follow a short writing guide taken from the AWL
-`human-writing` skill: they start with what goes wrong for the user, use plain
-words, and keep fixes to one or two sentences.
+`human-writing` skill: one or two plain sentences with what goes wrong and the
+fix, nothing the reader can see in the code anyway.
 
 Claude also judges the project's stage (version, release tags, changelog, store
 metadata) and shows it under the review. Backward compatibility, like old

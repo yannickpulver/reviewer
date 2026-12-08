@@ -10,7 +10,7 @@ export interface ArchitectFinding {
   /** New-file line number */
   line: number;
   severity: ArchitectSeverity;
-  /** One to three short sentences: what goes wrong, and the fix. */
+  /** One or two short sentences: what goes wrong, and the fix. */
   comment: string;
   /** Set server-side once validated against the parsed diff */
   anchored: boolean;
@@ -214,7 +214,7 @@ ${withRepo ? `- "convention": works, but doesn't follow how this project does th
 - "pre-existing": real bug visible in context lines but not introduced by this change; never blocking
 
 ${PLAIN_WRITING}
-- Each finding is one "comment" of 1–3 short sentences: what goes wrong, then the fix. No separate fix. Write in English.
+- Each finding is one "comment" of one or two short sentences: what goes wrong, then the fix. No separate fix. Write in English.
 
 Output JSON only:
 { "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "..." }] }
