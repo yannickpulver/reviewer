@@ -175,7 +175,7 @@ Status: "met" | "partial" | "missing" | "later".
 
 "id": the criterion's number or label exactly as the ticket writes it ("AC1", "3", "AK 2.1"), also when it's a table's # column. Nested points that are part of a criterion take its number, or their own sub-number when the ticket gives one. Leave "id" out when the ticket doesn't number its criteria; never invent a numbering.
 
-Write in the ticket's language. "text": the criterion in a few words, in the ticket's own terms. "note": one or two short sentences: what covers it, or what's missing and what that means for the user. Add "path" and "line" (new-file line number from the diff) when one place in the diff shows it best.
+Write in the ticket's language. "text": the criterion in a few words, in the ticket's own terms. "note": one short sentence, two at most: what covers it, or what's missing and what that means for the user. Add "path" and "line" (new-file line number from the diff) when one place in the diff shows it best.
 
 ${PLAIN_WRITING}
 

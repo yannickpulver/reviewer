@@ -168,7 +168,7 @@ describe("architectReview", () => {
     expect(review.stage).toBe("In development — version 0.3.0, no tags");
     expect(prompt).toContain("Git tags in this checkout: none.");
     expect(prompt).toContain("In development: don't report these");
-    expect(prompt).toContain("Start with what goes wrong for the person using the app");
+    expect(prompt).toContain("One sentence is the goal, two the hard limit");
   });
 
   it("stays diff-only without a checkout", async () => {
