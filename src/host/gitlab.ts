@@ -307,9 +307,10 @@ export async function gitlabRepoFromCwd(run: Runner): Promise<string> {
 }
 
 export function projectPathFromRemote(remote: string): string {
-  // git@gitlab.com:group/sub/repo.git  or  https://gitlab.com/group/sub/repo.git
+  // git@gitlab.com:group/sub/repo.git, https://gitlab.com/group/sub/repo.git,
+  // or ssh://git@gitlab.example.com:22222/group/repo.git (the port isn't part of the path)
   const cleaned = remote.replace(/\.git$/, "");
-  const ssh = cleaned.match(/^[^@]+@[^:]+:(.+)$/);
+  const ssh = cleaned.match(/^[^@/]+@[^:/]+:(.+)$/);
   if (ssh) return ssh[1]!;
   try {
     const u = new URL(cleaned);
