@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -18,12 +19,26 @@ import {
 import { acCheck, type AcCheck } from "../review/acCheck.js";
 import { architectReview, type ArchitectReview } from "../review/architect.js";
 import { mergeVerdict, type CheckState, type MergeVerdict } from "../review/mergeVerdict.js";
+import {
+  appPlatforms,
+  listShots,
+  phoneTest,
+  PLATFORMS,
+  prepareRunDir,
+  readStatus,
+  SHOT_NAME,
+  shotsDir,
+  type PhoneTest,
+  type Platform,
+} from "../review/phoneTest.js";
 import { reviewedRepoRoot } from "../review/repo.js";
 import { askClaude, type AskInput } from "./ask.js";
 import { findUiDist } from "./paths.js";
 import type {
   BuildingState,
   FileContext,
+  PhoneRun,
+  PhoneTestResponse,
   QueueEntry,
   QueueStatus,
   ReactBody,
@@ -291,6 +306,75 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     return acPromise;
   };
 
+  // The phone test: one run per platform at a time, screenshots in a temp folder each.
+  type PhoneState = { status: PhoneRun["status"]; phase?: string; result?: PhoneTest; error?: string };
+  const phone: Record<Platform, PhoneState> = { android: { status: "idle" }, ios: { status: "idle" } };
+  const phoneRun: Record<Platform, number> = { android: 0, ios: 0 };
+  let phoneDir: Promise<string> | null = null;
+  const runDirOf = async (platform: Platform) => {
+    phoneDir ??= mkdtemp(join(tmpdir(), "reviewer-phone-"));
+    return join(await phoneDir, platform);
+  };
+
+  const launchPhoneTest = async (platform: Platform) => {
+    if (state.status !== "ready") throw new Error("Review not ready yet");
+    const { meta, files } = state;
+    const run = ++phoneRun[platform];
+    phone[platform] = { status: "running", phase: "Starting" };
+    repoRoot ??= reviewedRepoRoot(files).catch(() => null);
+    const root = await repoRoot;
+    if (!root) {
+      phone[platform] = { status: "idle" };
+      throw new Error("Start reviewer inside a checkout of this repo to test it on a phone.");
+    }
+    const runDir = await runDirOf(platform);
+    await prepareRunDir(runDir);
+    const current = () => run === phoneRun[platform];
+    phoneTest({
+      platform,
+      meta,
+      diffText,
+      repoRoot: root,
+      runDir,
+      ticket: acState.status === "done" ? acState.result?.ticket ?? null : undefined,
+      model: reviewOptions.model,
+      onPhase: (p) => {
+        if (current() && phone[platform].status === "running") phone[platform] = { status: "running", phase: p };
+      },
+    }).then(
+      (result) => {
+        if (current()) phone[platform] = { status: "done", result };
+      },
+      (err: Error) => {
+        if (current()) phone[platform] = { status: "failed", error: err.message };
+      },
+    );
+  };
+
+  const phoneResponse = async (): Promise<PhoneTestResponse> => {
+    const files = state.status === "ready" ? state.files : [];
+    repoRoot ??= reviewedRepoRoot(files).catch(() => null);
+    const root = state.status === "ready" ? await repoRoot : null;
+    const apps = root ? appPlatforms(root) : [];
+    const runs = await Promise.all(
+      PLATFORMS.filter((p) => apps.includes(p) || phone[p].status !== "idle").map(async (platform): Promise<PhoneRun> => {
+        const p = phone[platform];
+        const runDir = phoneDir ? await runDirOf(platform) : null;
+        const claudeSays = p.status === "running" && runDir ? await readStatus(runDir) : undefined;
+        return {
+          platform,
+          status: p.status,
+          run: phoneRun[platform],
+          ...(p.status === "running" ? { phase: claudeSays ?? p.phase } : {}),
+          shots: runDir ? await listShots(runDir) : [],
+          ...(p.result ? { result: p.result } : {}),
+          ...(p.error ? { error: p.error } : {}),
+        };
+      }),
+    );
+    return { runs };
+  };
+
   /** The merge verdict as of now; null until the review is ready, or for a merged/closed PR/MR. */
   const verdict = (): MergeVerdict | null => {
     if (state.status !== "ready") return null;
@@ -538,6 +622,31 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     } catch (err) {
       return c.json({ error: (err as Error).message }, 502);
     }
+  });
+
+  app.get("/phone-test", async (c) => c.json(await phoneResponse()));
+
+  app.post("/phone-test", async (c) => {
+    if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
+    const platform = c.req.query("platform") as Platform;
+    if (!PLATFORMS.includes(platform)) return c.json({ error: "platform must be android or ios" }, 400);
+    if (phone[platform].status !== "running") {
+      try {
+        await launchPhoneTest(platform);
+      } catch (err) {
+        return c.json({ error: (err as Error).message }, 409);
+      }
+    }
+    return c.json(await phoneResponse());
+  });
+
+  app.get("/phone-test/:platform/shot/:name", async (c) => {
+    const platform = c.req.param("platform") as Platform;
+    const name = c.req.param("name");
+    if (!PLATFORMS.includes(platform) || !SHOT_NAME.test(name) || !phoneDir) return c.notFound();
+    const body = await readFile(join(shotsDir(await runDirOf(platform)), name)).catch(() => null);
+    if (!body) return c.notFound();
+    return c.newResponse(new Uint8Array(body), 200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
   });
 
   app.post("/verdict", async (c) => {

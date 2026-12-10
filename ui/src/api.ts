@@ -5,6 +5,8 @@ import type {
   DiffScope,
   FileContext,
   MergeVerdict,
+  PhoneTestResponse,
+  Platform,
   QueueEntry,
   Reaction,
   RefreshResponse,
@@ -79,6 +81,20 @@ export function createApi(slot: number) {
     /** Whether the PR/MR can be merged; null once it is merged or closed. Fails (409) until the review is ready. */
     getVerdict: async (dismissed: number[]): Promise<MergeVerdict | null> =>
       (await post<VerdictResponse>("/verdict", "Verdict", { dismissed } satisfies VerdictBody)).verdict,
+
+    /** The phone test so far: status, screenshots, and the result once done. */
+    async getPhoneTest(): Promise<PhoneTestResponse> {
+      const res = await fetch(`${base}/phone-test`);
+      if (!res.ok) throw new Error(`Loading the phone test failed (${res.status})`);
+      return res.json();
+    },
+
+    /** Start the phone test on one platform; returns at once, poll getPhoneTest for progress. */
+    startPhoneTest: (platform: Platform): Promise<PhoneTestResponse> =>
+      post(`/phone-test?platform=${platform}`, "Phone test"),
+
+    phoneShotUrl: (platform: Platform, name: string, run: number) =>
+      `${base}/phone-test/${platform}/shot/${encodeURIComponent(name)}?run=${run}`,
 
     toggleReaction: async (
       commentId: string,
