@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { GitLabHost } from "./gitlab.js";
+import { GitLabHost, projectPathFromRemote } from "./gitlab.js";
 import type { Runner } from "../util/exec.js";
 
 /** Fake glab: matches the first response key contained in the joined args. */
@@ -164,5 +164,16 @@ describe("GitLabHost merge signals", () => {
     expect(await conflicts({ has_conflicts: false, detailed_merge_status: "not_approved" }))
       .toBe("none");
     expect(await conflicts({})).toBe("unknown");
+  });
+});
+
+describe("projectPathFromRemote", () => {
+  it.each([
+    ["git@gitlab.com:group/sub/repo.git", "group/sub/repo"],
+    ["https://gitlab.com/group/sub/repo.git", "group/sub/repo"],
+    ["ssh://git@gitlab.example.com:22222/group/repo.git", "group/repo"],
+    ["ssh://git@gitlab.example.com/group/repo.git", "group/repo"],
+  ])("%s → %s", (remote, path) => {
+    expect(projectPathFromRemote(remote)).toBe(path);
   });
 });
