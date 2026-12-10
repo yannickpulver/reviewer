@@ -23,6 +23,8 @@ export interface GroupOptions {
   model?: string;
   /** Called as each batch completes, with the completed count (1-based) and the total. */
   onProgress?: (completed: number, totalBatches: number) => void;
+  /** Called when Claude couldn't group and the single fallback group is returned. */
+  onFallback?: () => void;
 }
 
 /** A single file's slice of the raw diff plus its known hunk refs. */
@@ -61,6 +63,7 @@ export async function groupDiff(
     );
     return applyReviewPolicy(sortByImportance(mergeGroupings(parts)), diff.files);
   } catch {
+    opts.onFallback?.();
     return applyReviewPolicy(fallbackGrouping(diff), diff.files);
   }
 }

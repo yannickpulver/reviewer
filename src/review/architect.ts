@@ -53,10 +53,11 @@ export async function architectReview(
   model?: string,
   repoRoot?: string,
   run: Runner = runCommand,
+  reported?: ArchitectFinding[],
 ): Promise<ArchitectReview> {
   const args = repoRoot ? repoArgs(model) : claudeArgs(model);
   const tags = repoRoot ? await releaseTags(repoRoot, run) : undefined;
-  const { stdout } = await run("claude", args, buildPrompt(diffText, !!repoRoot, tags), { cwd: repoRoot });
+  const { stdout } = await run("claude", args, buildPrompt(diffText, !!repoRoot, tags, reported), { cwd: repoRoot });
   const env = JSON.parse(stdout) as ClaudeEnvelope;
   if (env.is_error || typeof env.result !== "string") {
     throw new Error(claudeEnvelopeError(env));
@@ -190,7 +191,22 @@ Bugs that also hit a fresh install are real bugs in every stage.
 `;
 }
 
-function buildPrompt(diffText: string, withRepo = false, tags?: string[]): string {
+/**
+ * For a follow-up run: the diff holds only what's new since the last review,
+ * and what that review already said shouldn't come back.
+ */
+function followUpStep(reported: ArchitectFinding[]): string {
+  const list = reported.length
+    ? reported.map((f) => `- ${f.path}:${f.line} (${f.severity}) ${f.comment}`).join("\n")
+    : "- none";
+  return `
+This pull request was reviewed before. The diff below holds only the hunks that are new or changed since then; everything else was reviewed already and is unchanged. Hunk headers keep the real line numbers.
+Findings already reported — don't repeat them, also not in other words:
+${list}
+`;
+}
+
+function buildPrompt(diffText: string, withRepo = false, tags?: string[], reported?: ArchitectFinding[]): string {
   return `You are an independent senior software architect reviewing a pull-request diff. Your job: find real problems, not to look thorough.
 ${withRepo ? REPO_STEP : ""}${stageStep(withRepo, tags)}
 Process:
@@ -219,7 +235,7 @@ ${PLAIN_WRITING}
 Output JSON only:
 { "stage": "<In development | Released | Stage unknown> — <main clue, a few words>", "verdict": "clean" | "issues", "summary": "<one line: tally like '1 important, 2 nits' or 'No blocking issues found.'>", "findings": [{ "path": "...", "line": <new-file line number>, "severity": "...", "comment": "..." }] }
 If nothing survives, return verdict "clean" with an empty findings array.
-
+${reported ? followUpStep(reported) : ""}
 Unified diff:
 ${diffText}`;
 }

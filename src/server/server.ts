@@ -4,9 +4,21 @@ import { join, normalize } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { parseUnifiedDiff } from "../diff/parse.js";
+import { renderDiff } from "../diff/render.js";
 import type { DiffFile } from "../diff/types.js";
 import type { Grouping } from "../group/types.js";
-import type { Host } from "../host/types.js";
+import type { Host, PullMeta } from "../host/types.js";
+import {
+  emptyMemory,
+  loadMemory,
+  mergeFollowUp,
+  phoneDirOf,
+  recallAcCheck,
+  recallArchitect,
+  rememberDiff,
+  saveMemory,
+  type Memory,
+} from "../memory/memory.js";
 import { refreshDiff } from "../refresh/localDiff.js";
 import {
   buildLineMap,
@@ -32,6 +44,7 @@ import {
   type Platform,
 } from "../review/phoneTest.js";
 import { reviewedRepoRoot } from "../review/repo.js";
+import { runCommand } from "../util/exec.js";
 import { askClaude, type AskInput } from "./ask.js";
 import { findUiDist } from "./paths.js";
 import { defaultStateDir, loadReview, parseSaved, reviewKey, saveReview, type SavedReview } from "./store.js";
@@ -86,9 +99,17 @@ export interface SessionHandle {
   setProgress: (update: Omit<BuildingState, "status">) => void;
   /** Marks the review ready; `diffText` is stashed for the architect review. */
   setPayload: (payload: Omit<ReviewPayload, "rev">, diffText: string) => void;
-  /** Swaps the real grouping in once Claude returns, unless a refresh moved on. */
-  setGrouping: (grouping: Grouping) => void;
+  /**
+   * Swaps the real grouping in once Claude returns, unless a refresh moved on.
+   * With `remember`, the next run on the same diff reuses it.
+   */
+  setGrouping: (grouping: Grouping, remember?: boolean) => void;
   setError: (message: string) => void;
+  /**
+   * Load what Claude found on this PR/MR in earlier runs. Call before starting
+   * the checks: they build on it.
+   */
+  loadMemory: (meta: PullMeta) => Promise<Memory>;
   /**
    * Kick off the architect review early (e.g. in parallel with grouping).
    * Settles once it's done or failed, so a queue can wait for it; never rejects.
@@ -234,6 +255,22 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
 
   let state: ReviewApiResponse = { status: "building", step: "fetching" };
   let diffText = "";
+
+  // Drafts, viewed hunks and what Claude found, on disk per PR/MR.
+  const stateDir = reviewOptions.stateDir ?? defaultStateDir();
+  // What Claude found in earlier runs; loaded once the PR/MR is known.
+  let memory: Memory = emptyMemory();
+  let memoryKey: string | null = null;
+  let remembering: Promise<void> = Promise.resolve();
+  /** Change the memory and save it; writes are chained so they land in order. */
+  const remember = (update: (m: Memory) => void) => {
+    if (!memoryKey) return;
+    update(memory);
+    const key = memoryKey;
+    remembering = remembering.then(() => saveMemory(stateDir, key, memory)).catch((err) => {
+      console.error(`saving review memory failed: ${(err as Error).message}`);
+    });
+  };
   // URL of the review posted from this session, once there is one.
   let submitted: string | null = null;
 
@@ -279,16 +316,37 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   // AC check look up code outside the diff. Looked up once.
   let repoRoot: Promise<string | null> | null = null;
 
-  const launchArchitect = (dt: string, files: DiffFile[]) => {
+  /**
+   * Run the architect review. `fromMemory` builds on the last run's review:
+   * as is for the same diff, plus a follow-up on only the new hunks otherwise.
+   */
+  const launchArchitect = (dt: string, files: DiffFile[], fromMemory = true) => {
     repoRoot ??= reviewedRepoRoot(files).catch(() => null);
     const run = ++architectRun;
     architectStatus = "running";
+    const recalled = fromMemory ? recallArchitect(memory, dt, files) : null;
     architectPromise = repoRoot
-      .then((root) => architectReview(dt, files, reviewOptions.model, root ?? undefined))
+      .then(async (root) => {
+        if (!recalled) return architectReview(dt, files, reviewOptions.model, root ?? undefined);
+        if (recalled.delta.length === 0) return recalled.review;
+        const open = recalled.review.findings.filter((f) => !f.stale);
+        const next = await architectReview(
+          renderDiff(recalled.delta),
+          files,
+          reviewOptions.model,
+          root ?? undefined,
+          runCommand,
+          open,
+        );
+        return mergeFollowUp(recalled.review, next);
+      })
       .then((review) => {
         if (run === architectRun) {
           architectResult = review;
           architectStatus = "done";
+          remember((m) => {
+            m.architect = { diff: rememberDiff(m, dt), review };
+          });
         }
         return review;
       })
@@ -304,16 +362,28 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
 
   // Same caching as the architect review; null = no ticket found.
   let acPromise: Promise<AcCheck | null> | null = null;
-  const launchAcCheck = () => {
+  // `fromMemory`: reuse the last run's check for the same diff, build on it otherwise.
+  const launchAcCheck = (fromMemory = true) => {
     if (state.status !== "ready") throw new Error("Review not ready yet");
     const { meta, files } = state;
+    const dt = diffText;
     repoRoot ??= reviewedRepoRoot(files).catch(() => null);
     const run = ++acRun;
     acState = { status: "running" };
+    const recalled = fromMemory ? recallAcCheck(memory, dt) : null;
     acPromise = repoRoot
-      .then((root) => acCheck(meta, diffText, files, reviewOptions.model, root ?? undefined))
+      .then((root) =>
+        recalled?.same
+          ? recalled.check
+          : acCheck(meta, dt, files, reviewOptions.model, root ?? undefined, runCommand, recalled?.check ?? undefined),
+      )
       .then((check) => {
-        if (run === acRun) acState = { status: "done", result: check };
+        if (run === acRun) {
+          acState = { status: "done", result: check };
+          remember((m) => {
+            m.acCheck = { diff: rememberDiff(m, dt), check };
+          });
+        }
         return check;
       })
       .catch((err) => {
@@ -327,7 +397,14 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
   };
 
   // The phone test: one run per platform at a time, screenshots in a temp folder each.
-  type PhoneState = { status: PhoneRun["status"]; phase?: string; result?: PhoneTest; error?: string };
+  type PhoneState = {
+    status: PhoneRun["status"];
+    phase?: string;
+    result?: PhoneTest;
+    error?: string;
+    /** The commit the finished run tested. */
+    headSha?: string;
+  };
   const phone: Record<Platform, PhoneState> = { android: { status: "idle" }, ios: { status: "idle" } };
   const phoneRun: Record<Platform, number> = { android: 0, ios: 0 };
   let phoneDir: Promise<string> | null = null;
@@ -363,7 +440,11 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
       },
     }).then(
       (result) => {
-        if (current()) phone[platform] = { status: "done", result };
+        if (!current()) return;
+        phone[platform] = { status: "done", result, headSha: meta.headSha };
+        remember((m) => {
+          m.phone = { ...m.phone, [platform]: { headSha: meta.headSha, result } };
+        });
       },
       (err: Error) => {
         if (current()) phone[platform] = { status: "failed", error: err.message };
@@ -388,6 +469,7 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
           ...(p.status === "running" ? { phase: claudeSays ?? p.phase } : {}),
           shots: runDir ? await listShots(runDir) : [],
           ...(p.result ? { result: p.result } : {}),
+          ...(p.headSha ? { headSha: p.headSha } : {}),
           ...(p.error ? { error: p.error } : {}),
         };
       }),
@@ -495,9 +577,7 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
 
   app.get("/review", (c) => c.json(state));
 
-  // Drafts and viewed hunks, on disk per PR/MR. Writes are chained so two quick
-  // saves can't land out of order.
-  const stateDir = reviewOptions.stateDir ?? defaultStateDir();
+  // Drafts and viewed hunks. Writes are chained so two quick saves can't land out of order.
   let saving: Promise<void> = Promise.resolve();
   const keyOf = () => (state.status === "ready" ? reviewKey(state.meta) : null);
   const persist = (key: string, review: SavedReview) => {
@@ -655,7 +735,7 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     // A rerun numbers its findings anew, so earlier dismissals no longer match.
     if (force) dismissed = [];
     const promise =
-      force || !architectPromise ? launchArchitect(diffText, state.files) : architectPromise;
+      force || !architectPromise ? launchArchitect(diffText, state.files, !force) : architectPromise;
     try {
       const result = await promise;
       return c.json(result);
@@ -668,7 +748,7 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
     if (state.status !== "ready") return c.json({ error: "Review not ready yet" }, 409);
     const force = c.req.query("force") === "1";
     try {
-      const result = await (force || !acPromise ? launchAcCheck() : acPromise);
+      const result = await (force || !acPromise ? launchAcCheck(!force) : acPromise);
       return c.json({ check: result });
     } catch (err) {
       return c.json({ error: (err as Error).message }, 502);
@@ -733,16 +813,31 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
       state = { status: "ready", rev: 0, ...payload };
       groupingRev = 0;
     },
-    setGrouping: (grouping) => {
+    setGrouping: (grouping, keep = false) => {
       if (state.status !== "ready") return;
       const result = applyGrouping(state, grouping, groupingRev, refreshing !== null);
       if (result.dropped) {
         console.error("grouping discarded: diff refreshed meanwhile");
+      } else if (keep) {
+        remember((m) => {
+          m.grouping = { diff: rememberDiff(m, diffText), grouping };
+        });
       }
       state = result.state;
     },
     setError: (message) => {
       state = { status: "error", message };
+    },
+    loadMemory: async (meta) => {
+      memoryKey = reviewKey(meta);
+      memory = await loadMemory(stateDir, memoryKey);
+      // Screenshots stay next to the memory, so the next run still shows them.
+      phoneDir = Promise.resolve(phoneDirOf(stateDir, memoryKey));
+      for (const platform of PLATFORMS) {
+        const saved = memory.phone?.[platform];
+        if (saved) phone[platform] = { status: "done", result: saved.result, headSha: saved.headSha };
+      }
+      return memory;
     },
     startArchitect: (dt, files) => {
       diffText = dt;

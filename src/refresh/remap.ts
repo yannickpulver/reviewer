@@ -164,6 +164,8 @@ export interface CarryResult {
   hunksChanged: number;
   /** Hunks in a file that wasn't part of the review. */
   hunksNew: number;
+  /** Refs of those new hunks: the group titled `freshTitle`. */
+  fresh: string[];
 }
 
 /**
@@ -254,6 +256,7 @@ export function carryGrouping(
     hunksUnchanged,
     hunksChanged,
     hunksNew,
+    fresh,
   };
 }
 
@@ -283,7 +286,8 @@ export function remapFindings(
   const valid = anchorSet(newFiles);
   let stale = 0;
   const out = findings.map((f) => {
-    if (!f.anchored) return { ...f, stale: false };
+    // Never anchored, or already stale from an earlier refresh: stays as it is.
+    if (!f.anchored) return { ...f, stale: f.stale ?? false };
     const line = lineMap[f.path]?.[f.line];
     if (line !== undefined && valid.has(`${f.path}:${line}`)) {
       return { ...f, line, anchored: true, stale: false };

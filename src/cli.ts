@@ -2,8 +2,11 @@
 import { createInterface } from "node:readline";
 import open from "open";
 import { parseUnifiedDiff } from "./diff/parse.js";
+import { renderDiff } from "./diff/render.js";
+import type { ParsedDiff } from "./diff/types.js";
 import { formatAge } from "./format.js";
-import { fallbackGrouping, groupDiff } from "./group/index.js";
+import { fallbackGrouping, groupDiff, type Grouping } from "./group/index.js";
+import { mergeGroupings, sortByImportance } from "./group/grouping.js";
 import {
   hostForId,
   stackOrder,
@@ -15,6 +18,8 @@ import {
   type HostKind,
   type PullSummary,
 } from "./host/index.js";
+import { recallArchitect, recallGrouping, type GroupingRecall } from "./memory/memory.js";
+import type { RefreshSummary } from "./server/payload.js";
 import { startServer, type QueueItem, type SessionHandle } from "./server/index.js";
 
 interface Args {
@@ -266,6 +271,14 @@ async function runPipeline(
   const label = meta.host === "local" ? `local ${meta.headRef}` : `${meta.host} #${meta.id}`;
   log(`  ${label}: "${meta.title}" — ${fileCount} file(s)`);
 
+  // What Claude found in earlier runs: the checks below build on it.
+  const memory = await server.loadMemory(meta);
+  const recalled = recallGrouping(memory, diffText, diff.files);
+  const recalledArchitect = recallArchitect(memory, diffText, diff.files);
+  if (recalled || recalledArchitect || memory.acCheck) {
+    log(recalled?.kind === "same" ? "  Same diff as last run: reusing what Claude found" : "  Building on the last run");
+  }
+
   // The Claude review and ticket check run alongside grouping; the pipeline
   // waits for them at the end, so a queue worker loads one review at a time.
   const checks: Promise<void>[] = [];
@@ -284,35 +297,72 @@ async function runPipeline(
     {
       meta,
       files: diff.files,
-      grouping: fallbackGrouping(diff, "Claude is still grouping the changes."),
+      grouping:
+        recalled?.kind === "same"
+          ? recalled.grouping
+          : recalled?.kind === "carried"
+            ? recalled.carried.grouping
+            : fallbackGrouping(diff, "Claude is still grouping the changes."),
       existingComments,
       diffScope: "full",
       ...(lastReview ? { lastReview } : {}),
       reactionsSupported: !!host.toggleReaction,
       architectStarted: args.architect,
       acCheckStarted: args.ticket,
-      groupingPending: true,
+      ...(recalled?.kind === "same" ? {} : { groupingPending: true }),
+      ...(recalled ? { refresh: memorySummary(recalled, diff, recalledArchitect?.stale ?? 0) } : {}),
     },
     diffText,
   );
   if (args.ticket) checks.push(server.startAcCheck());
 
   try {
-    log("→ Grouping with Claude…");
-    const grouping = await groupDiff(diff, diffText, {
-      model: args.model,
-      onProgress: (completed, batches) => {
-        if (batches > 1) log(`  batch ${completed}/${batches}`);
-      },
-    });
-    log(`  ${grouping.groups.length} group(s)` +
-      (grouping.ungrouped.length ? `, ${grouping.ungrouped.length} ungrouped hunk(s)` : ""));
-    server.setGrouping(grouping);
+    if (recalled?.kind !== "same") {
+      let failed = false;
+      const opts = {
+        model: args.model,
+        onProgress: (completed: number, batches: number) => {
+          if (batches > 1) log(`  batch ${completed}/${batches}`);
+        },
+        onFallback: () => {
+          failed = true;
+        },
+      };
+      let grouping: Grouping;
+      if (recalled?.kind === "carried") {
+        // Only files that are new since the last run need Claude; the rest keep their groups.
+        if (recalled.fresh.length) log(`→ Grouping ${recalled.fresh.length} new file(s) with Claude…`);
+        const fresh = recalled.fresh.length
+          ? await groupDiff({ files: recalled.fresh }, renderDiff(recalled.fresh), opts)
+          : { groups: [], ungrouped: [] };
+        grouping = sortByImportance(mergeGroupings([recalled.rest, fresh]));
+      } else {
+        log("→ Grouping with Claude…");
+        grouping = await groupDiff(diff, diffText, opts);
+      }
+      log(`  ${grouping.groups.length} group(s)` +
+        (grouping.ungrouped.length ? `, ${grouping.ungrouped.length} ungrouped hunk(s)` : ""));
+      server.setGrouping(grouping, !failed);
+    }
   } finally {
     // Both settle without throwing: a failed check shows in the UI, not here.
     // Waiting even when grouping failed keeps the number of claude processes bounded.
     await Promise.all(checks);
   }
+}
+
+/** The line the sidebar shows when a review picks up from an earlier run. */
+function memorySummary(recalled: GroupingRecall, diff: ParsedDiff, findingsStale: number): RefreshSummary {
+  const hunks = diff.files.reduce((n, f) => n + f.hunks.length, 0);
+  const counts =
+    recalled.kind === "same"
+      ? { hunksUnchanged: hunks, hunksChanged: 0, hunksNew: 0 }
+      : {
+          hunksUnchanged: recalled.carried.hunksUnchanged,
+          hunksChanged: recalled.carried.hunksChanged,
+          hunksNew: recalled.carried.hunksNew,
+        };
+  return { source: "memory", ahead: 0, ...counts, findingsStale, existingDetached: 0 };
 }
 
 main().catch((err) => {

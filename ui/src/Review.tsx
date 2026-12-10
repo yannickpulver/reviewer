@@ -191,6 +191,9 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
         if (lost.length > 0) setDetached((prev) => [...prev, ...lost]);
         setViewed((prev) => new Set([...saved.viewed, ...prev]));
         setSummary((prev) => prev || saved.summary);
+        // Indexes into the Claude review, which a new run keeps stable (new findings go last).
+        setAdoptedFindings((prev) => new Set([...(saved.adoptedFindings ?? []), ...prev]));
+        setDismissedFindings((prev) => new Set([...(saved.dismissedFindings ?? []), ...prev]));
       })
       .catch(() => {})
       .finally(() => !cancelled && setRestored(true));
@@ -208,11 +211,13 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
           comments: submitted ? [] : Object.values(comments),
           viewed: [...viewed],
           summary: submitted ? "" : summary,
+          adoptedFindings: [...adoptedFindings],
+          dismissedFindings: [...dismissedFindings],
         })
         .catch(() => {});
     }, 400);
     return () => clearTimeout(timer);
-  }, [restored, comments, viewed, summary, submitted]);
+  }, [restored, comments, viewed, summary, submitted, adoptedFindings, dismissedFindings]);
 
   const query = search.trim();
   const searchResults = useMemo(

@@ -89,7 +89,7 @@ export function Overview({
       )}
 
       <div className="max-w-4xl">
-        <Acceptance ticket={ticket} onRunTicket={onRunTicketCheck} phone={phone} onJump={onJump} />
+        <Acceptance ticket={ticket} onRunTicket={onRunTicketCheck} phone={phone} onJump={onJump} headSha={meta.headSha} />
       </div>
     </div>
   );

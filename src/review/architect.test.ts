@@ -120,6 +120,21 @@ describe("architectReview", () => {
     expect(review.summary).toBe("No blocking issues found.");
   });
 
+  it("on a follow-up, tells Claude the diff is only what's new and what it already reported", async () => {
+    const diff = parseUnifiedDiff(DIFF);
+    let prompt = "";
+    const run: Runner = async (_cmd, _args, input) => {
+      prompt = input ?? "";
+      return { stdout: JSON.stringify({ result: '{"verdict":"clean","findings":[]}' }), stderr: "" };
+    };
+    const reported = [{ path: "a.ts", line: 2, severity: "nit" as const, comment: "Name it x.", anchored: true }];
+    await architectReview(DIFF, diff.files, undefined, undefined, run, reported);
+    expect(prompt).toContain("only the hunks that are new or changed since then");
+    expect(prompt).toContain("- a.ts:2 (nit) Name it x.");
+    await architectReview(DIFF, diff.files, undefined, undefined, run);
+    expect(prompt).not.toContain("reviewed before");
+  });
+
   it("throws when claude returns an error envelope", async () => {
     const diff = parseUnifiedDiff(DIFF);
     const run: Runner = async () => ({

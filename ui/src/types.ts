@@ -162,7 +162,8 @@ export interface ReviewPayload {
 export type RefreshSource = "local" | "remote";
 
 export interface RefreshSummary {
-  source: RefreshSource;
+  /** "memory": the review picked up from an earlier run on startup. */
+  source: RefreshSource | "memory";
   /** Local commits not yet pushed — inline comments can't be posted while > 0. */
   ahead: number;
   hunksUnchanged: number;
@@ -208,6 +209,9 @@ export interface SavedReview {
   /** Content hashes of viewed hunks (see `hunkHash`). */
   viewed: string[];
   summary: string;
+  /** Claude review findings (indexes) turned into a draft, and dismissed. */
+  adoptedFindings: number[];
+  dismissedFindings: number[];
 }
 
 export interface BuildingState {
@@ -345,6 +349,8 @@ export interface PhoneRun {
   phase?: string;
   shots: string[];
   result?: PhoneTest;
+  /** The commit the finished run tested. */
+  headSha?: string;
   error?: string;
 }
 

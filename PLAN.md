@@ -14,7 +14,7 @@ back as a single review via `gh` / `glab`.
 
 ## Non-goals (YAGNI)
 
-- No cloud deployment, no database, no accounts. Only drafts and viewed hunks persist across runs (a JSON file per PR/MR).
+- No cloud deployment, no database, no accounts. Drafts, viewed hunks and what Claude found persist across runs as JSON files per PR/MR in the user's home.
 - No multi-user / collaboration.
 - No local-git-ref reviewing (PR/MR only, for now).
 - No group-level comments (inline line comments only, for now).
@@ -42,7 +42,7 @@ Browser UI ── localhost ──> CLI server
 ```
 
 Single ephemeral local process: the same CLI generates the review and handles
-comment submission. Closing it (Ctrl-C) discards all state.
+comment submission. Closing it (Ctrl-C) keeps only what's saved on disk (below).
 
 ### "Runs locally" — what that means
 
@@ -50,8 +50,11 @@ comment submission. Closing it (Ctrl-C) discards all state.
   only (not exposed on the LAN).
 - Claude runs through the local `claude` CLI (existing logged-in instance). No
   separate cloud service of ours.
-- No database: the grouped review lives in process memory. Drafts and viewed
-  hunks are saved as one JSON file per PR/MR under `~/.local/state/reviewer/`.
+- No database: the review lives in process memory. Per PR/MR, under
+  `~/.local/state/reviewer/reviews/`: `<key>.json` holds drafts and viewed
+  hunks, `<key>.memory.json` what Claude found (grouping, Claude review, ticket
+  check, phone test) with the diff it saw, `<key>/phone/` the screenshots. The
+  next run reuses them for the same diff and builds on them after new commits.
 - The only outbound network calls are `gh`/`glab` fetching the diff and posting the
   review back to GitHub/GitLab — the same calls the user already makes by hand.
 
