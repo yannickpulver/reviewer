@@ -34,6 +34,7 @@ import {
 import { reviewedRepoRoot } from "../review/repo.js";
 import { askClaude, type AskInput } from "./ask.js";
 import { findUiDist } from "./paths.js";
+import { defaultStateDir, loadReview, parseSaved, reviewKey, saveReview, type SavedReview } from "./store.js";
 import type {
   BuildingState,
   FileContext,
@@ -76,6 +77,8 @@ export interface RunningServer {
 export interface ReviewOptions {
   /** Claude model to use for the architect review; omit to use the CLI default. */
   model?: string;
+  /** Where drafts and viewed hunks are kept between runs; defaults to the XDG state dir. */
+  stateDir?: string;
 }
 
 /** Drives one review: the CLI pipeline reports into it, the UI reads from it. */
@@ -156,6 +159,23 @@ export function queueEntry(
     status,
     ...(submitted ? { submitted } : {}),
     ...(state.status === "ready" && verdict ? { verdict: verdict.level } : {}),
+    ...(state.status === "ready" && !state.groupingPending ? { size: reviewSize(state) } : {}),
+  };
+}
+
+/** Changed lines in the groups you have to read, and in the optional ones. */
+export function reviewSize(payload: Pick<ReviewPayload, "files" | "grouping">): QueueEntry["size"] & {} {
+  const lines = new Map<string, number>();
+  for (const f of payload.files) {
+    for (const h of f.hunks) {
+      lines.set(`${f.path}:${h.id}`, h.lines.filter((l) => l.type !== "context").length);
+    }
+  }
+  const sum = (refs: string[]) => refs.reduce((n, r) => n + (lines.get(r) ?? 0), 0);
+  const { groups, ungrouped } = payload.grouping;
+  return {
+    must: sum(groups.filter((g) => !g.optional).flatMap((g) => g.hunks)) + sum(ungrouped),
+    optional: sum(groups.filter((g) => g.optional).flatMap((g) => g.hunks)),
   };
 }
 
@@ -475,6 +495,31 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
 
   app.get("/review", (c) => c.json(state));
 
+  // Drafts and viewed hunks, on disk per PR/MR. Writes are chained so two quick
+  // saves can't land out of order.
+  const stateDir = reviewOptions.stateDir ?? defaultStateDir();
+  let saving: Promise<void> = Promise.resolve();
+  const keyOf = () => (state.status === "ready" ? reviewKey(state.meta) : null);
+  const persist = (key: string, review: SavedReview) => {
+    saving = saving.then(() => saveReview(stateDir, key, review)).catch((err) => {
+      console.error(`saving review state failed: ${(err as Error).message}`);
+    });
+    return saving;
+  };
+
+  app.get("/state", async (c) => {
+    const key = keyOf();
+    if (!key) return c.json({ error: "Review not ready yet" }, 409);
+    return c.json(await loadReview(stateDir, key));
+  });
+
+  app.put("/state", async (c) => {
+    const key = keyOf();
+    if (!key) return c.json({ error: "Review not ready yet" }, 409);
+    await persist(key, parseSaved(await c.req.json()));
+    return c.json({ ok: true });
+  });
+
   // Unchanged lines around hunks. Cached per rev: a refresh may change the file.
   let fileCache = { rev: -1, files: new Map<string, Promise<string[]>>() };
   app.get("/file", async (c) => {
@@ -536,6 +581,12 @@ function createSession(host: Host, reviewOptions: ReviewOptions) {
       const action = body.action ?? "comment";
       const result = await host.postReview(body.comments, body.summary ?? "", action);
       submitted = result.url;
+      // The drafts are on the host now; keep what you viewed for the next round.
+      const key = keyOf();
+      if (key) {
+        const saved = await loadReview(stateDir, key);
+        await persist(key, { ...saved, comments: [], summary: "" });
+      }
       return c.json(result);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 502);

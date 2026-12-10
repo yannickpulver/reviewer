@@ -1,10 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeAll, describe, it, expect } from "vitest";
 import type { Grouping } from "../group/types.js";
 import type { Host, MergeSignals } from "../host/types.js";
-import { applyGrouping, queueEntry, startServer } from "./server.js";
+import { applyGrouping, queueEntry, reviewSize, startServer } from "./server.js";
 import type { QueueEntry, ReadyState, ReviewPayload, VerdictResponse } from "./payload.js";
 import { parseUnifiedDiff } from "../diff/parse.js";
 import type { MergeVerdict } from "../review/mergeVerdict.js";
+
+// Review state goes to a temp dir, never to the real ~/.local/state.
+beforeAll(() => {
+  process.env.XDG_STATE_HOME = mkdtempSync(join(tmpdir(), "reviewer-state-"));
+});
 
 const FALLBACK: Grouping = {
   groups: [{ title: "All changes", importance: "medium", summary: "", hunks: ["a.ts:H0"] }],
@@ -312,6 +320,70 @@ describe("GET /file", () => {
       expect((await get("../secrets.txt")).status).toBe(404);
     } finally {
       await server.close();
+    }
+  });
+});
+
+describe("reviewSize", () => {
+  it("counts changed lines in required and optional groups apart", () => {
+    const files = parseUnifiedDiff(
+      "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n" +
+        "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,1 +1,2 @@\n-x\n+y\n+z\n",
+    ).files;
+    const grouping: Grouping = {
+      groups: [
+        { title: "A", importance: "high", summary: "", hunks: ["a.ts:H0"] },
+        { title: "Lockfiles", importance: "low", summary: "", optional: "Lockfile", hunks: ["pnpm-lock.yaml:H0"] },
+      ],
+      ungrouped: [],
+    };
+    expect(reviewSize({ files, grouping })).toEqual({ must: 2, optional: 3 });
+  });
+});
+
+describe("GET/PUT /state", () => {
+  it("keeps drafts and viewed hunks on disk, and drops the drafts once submitted", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "reviewer-store-"));
+    const host: Host = {
+      kind: "github",
+      fetch: async () => {
+        throw new Error("not used");
+      },
+      postReview: async () => ({ url: "https://pr/1" }),
+    };
+    const open = async () => {
+      const server = await startServer([{ host }], 0, { stateDir });
+      const { status: _s, rev: _r, ...payload } = readyState(0, false);
+      server.sessions[0]!.setPayload({ ...payload, meta: { ...payload.meta, url: "https://pr/1" } }, "");
+      const call = (method: string, path: string, body?: unknown) =>
+        fetch(`${server.url}/api/s/0/${path}`, {
+          method,
+          ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+        }).then((r) => r.json());
+      return { server, call };
+    };
+
+    const first = await open();
+    try {
+      expect(await first.call("GET", "state")).toEqual({ comments: [], viewed: [], summary: "" });
+      const saved = { comments: [{ path: "a.ts", line: 3, body: "nit" }], viewed: ["h1", "h2"], summary: "wip" };
+      await first.call("PUT", "state", { ...saved, junk: true });
+    } finally {
+      await first.server.close();
+    }
+
+    // A new run of reviewer on the same PR picks it up again.
+    const second = await open();
+    try {
+      expect(await second.call("GET", "state")).toEqual({
+        comments: [{ path: "a.ts", line: 3, body: "nit" }],
+        viewed: ["h1", "h2"],
+        summary: "wip",
+      });
+      await second.call("POST", "review", { comments: [], summary: "", action: "approve" });
+      expect(await second.call("GET", "state")).toEqual({ comments: [], viewed: ["h1", "h2"], summary: "" });
+    } finally {
+      await second.server.close();
     }
   });
 });

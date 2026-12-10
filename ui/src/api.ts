@@ -14,6 +14,7 @@ import type {
   ReviewApiResponse,
   ReviewComment,
   ReviewPayload,
+  SavedReview,
   VerdictBody,
   VerdictResponse,
 } from "./types";
@@ -66,6 +67,22 @@ export function createApi(slot: number) {
     },
 
     refreshReview: (): Promise<RefreshResponse> => post("/refresh", "Refresh"),
+
+    /** Drafts and viewed hunks saved for this PR/MR, from this or an earlier run. */
+    async getState(): Promise<SavedReview> {
+      const res = await fetch(`${base}/state`);
+      if (!res.ok) throw new Error(`Loading saved review failed (${res.status})`);
+      return res.json();
+    },
+
+    async putState(state: SavedReview): Promise<void> {
+      const res = await fetch(`${base}/state`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state),
+      });
+      if (!res.ok) throw new Error(`Saving review failed (${res.status})`);
+    },
 
     /** Show the whole PR/MR, or only what changed since your last review. */
     setScope: async (scope: DiffScope): Promise<ReviewPayload> =>

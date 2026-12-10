@@ -4,13 +4,14 @@ import type { MergeLevel, MergeReason, MergeVerdict } from "@/types";
 import { cn } from "@/lib/utils";
 import { InlineCode } from "./InlineCode";
 
-/** Look of each level; the queue bar reuses `label` and `dot`. */
+/** Look of each level; the queue column reuses `short` and `dot`. */
 export const MERGE_LEVELS: Record<
   MergeLevel,
-  { label: string; icon: typeof CheckCircle2; text: string; tint: string; dot: string }
+  { label: string; short: string; icon: typeof CheckCircle2; text: string; tint: string; dot: string }
 > = {
   ready: {
     label: "Ready to merge",
+    short: "Ready",
     icon: CheckCircle2,
     text: "text-emerald-600",
     tint: "border-emerald-500/30 bg-emerald-500/5",
@@ -18,6 +19,7 @@ export const MERGE_LEVELS: Record<
   },
   notes: {
     label: "Ready to merge, with notes",
+    short: "Notes",
     icon: AlertCircle,
     text: "text-amber-600",
     tint: "border-amber-500/30 bg-amber-500/5",
@@ -25,6 +27,7 @@ export const MERGE_LEVELS: Record<
   },
   blocked: {
     label: "Not ready to merge",
+    short: "Blocked",
     icon: XCircle,
     text: "text-red-600",
     tint: "border-red-500/30 bg-red-500/5",
@@ -32,6 +35,7 @@ export const MERGE_LEVELS: Record<
   },
   pending: {
     label: "Checking…",
+    short: "Checking",
     icon: Loader2,
     text: "text-muted-foreground",
     tint: "",

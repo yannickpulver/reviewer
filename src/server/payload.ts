@@ -146,6 +146,8 @@ export interface QueueEntry {
   submitted?: string;
   /** Whether it can be merged, once the review is ready; absent for merged or closed ones. */
   verdict?: MergeLevel;
+  /** Changed lines to read (`must`) and to skim (`optional`), once grouped. */
+  size?: { must: number; optional: number };
 }
 
 /** One platform's phone test: the app clicked through on a device, with screenshots. */

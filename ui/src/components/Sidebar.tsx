@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { InlineCode } from "./InlineCode";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
   FileText,
-  GitPullRequest,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -45,11 +48,18 @@ export type ArchitectState =
   | { status: "error"; message: string }
   | { status: "done"; review: ArchitectReview };
 
+/** Size of one group in the sidebar. */
+export interface SectionSize {
+  files: number;
+  lines: number;
+}
+
 interface Props {
   meta: PullMeta;
   /** "All changes" vs. "Since your review", when you reviewed before. */
   scopeSwitch?: React.ReactNode;
   sections: Group[];
+  sizes: SectionSize[];
   /** True while Claude is still grouping and `sections` is only the fallback. */
   groupingPending: boolean;
   /** Verdict of the review submitted in this session, once there is one. */
@@ -57,7 +67,8 @@ interface Props {
   active: number;
   counts: number[];
   existingCounts: number[];
-  reviewed: Set<number>;
+  /** Per section: every hunk viewed. */
+  done: boolean[];
   onSelect: (index: number) => void;
   /** True while the overview page is shown instead of a section. */
   overview: boolean;
@@ -83,12 +94,13 @@ export function Sidebar({
   meta,
   scopeSwitch,
   sections,
+  sizes,
   groupingPending,
   verdict,
   active,
   counts,
   existingCounts,
-  reviewed,
+  done,
   onSelect,
   overview,
   onShowOverview,
@@ -107,41 +119,106 @@ export function Sidebar({
   searchRef,
 }: Props) {
   const searching = search.trim().length > 0;
+  const required = sections.flatMap((s, i) => (s.optional ? [] : [i]));
+  const optional = sections.flatMap((s, i) => (s.optional ? [i] : []));
+  const reviewedCount = required.filter((i) => done[i]).length;
+  const skimmed = optional.filter((i) => done[i]).length;
+  // Optional groups stay folded until you open one (or jump into one).
+  const [optionalOpen, setOptionalOpen] = useState(false);
+  const showOptional = optionalOpen || (!overview && sections[active]?.optional !== undefined);
+
+  const row = (i: number) => {
+    const s = sections[i]!;
+    const isActive = i === active && !overview;
+    const isDone = done[i]!;
+    const size = sizes[i];
+    return (
+      <button
+        key={`${s.title}-${i}`}
+        onClick={() => onSelect(i)}
+        className={cn(
+          "mb-0.5 w-full rounded-md px-3 py-2 text-left transition-colors",
+          isActive ? "bg-muted" : "hover:bg-muted/60",
+          isDone && !isActive && "opacity-50",
+        )}
+      >
+        <div className="flex items-center gap-1.5">
+          {s.optional ? (
+            <Badge variant="outline" className="bg-muted/50 font-normal text-muted-foreground">
+              {s.optional}
+            </Badge>
+          ) : (
+            <Badge variant={s.importance}>{s.importance}</Badge>
+          )}
+          <div className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+            {size && (
+              <span>
+                {size.files} file{size.files === 1 ? "" : "s"} · {size.lines} lines
+              </span>
+            )}
+            {existingCounts[i]! > 0 && (
+              <span className="flex items-center gap-0.5" title="Comments already on the PR">
+                <MessageSquare className="size-3" />
+                {existingCounts[i]}
+              </span>
+            )}
+            {counts[i]! > 0 && (
+              <Badge variant="outline" title="Your drafts">
+                {counts[i]}
+              </Badge>
+            )}
+            {isDone && <CheckCircle2 className="size-3.5 text-emerald-600" aria-label="Viewed" />}
+          </div>
+        </div>
+        <div className={cn("mt-1 line-clamp-2 text-sm font-medium leading-snug", isDone && "line-through")}>
+          {s.title}
+        </div>
+        {isActive && s.summary && <p className="mt-0.5 text-xs text-muted-foreground">{s.summary}</p>}
+      </button>
+    );
+  };
+
   return (
     <aside className="flex h-full w-80 shrink-0 flex-col border-r bg-card">
-      <div className="space-y-1 border-b px-4 py-4">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <GitPullRequest className="size-3.5" />
-          {meta.host === "local" ? (
-            <span>local</span>
-          ) : (
-            <a href={meta.url} target="_blank" rel="noreferrer" className="hover:underline">
-              {meta.host} #{meta.id}
-            </a>
-          )}
-          <span>·</span>
-          <span>{meta.author}</span>
-          <Badge className={cn("ml-auto capitalize", STATE_STYLES[meta.state])}>
+      <div className="space-y-1.5 border-b px-4 pb-3 pt-4">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Badge className={cn("capitalize", STATE_STYLES[meta.state])}>
             {meta.host === "local" ? "branch" : meta.state}
           </Badge>
           {verdict && (
-            <Badge className={VERDICT_BADGES[verdict].className}>
-              {VERDICT_BADGES[verdict].label}
-            </Badge>
+            <Badge className={VERDICT_BADGES[verdict].className}>{VERDICT_BADGES[verdict].label}</Badge>
+          )}
+          {meta.host === "local" ? (
+            <span>local</span>
+          ) : (
+            <a
+              href={meta.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-0.5 hover:text-foreground hover:underline"
+            >
+              #{meta.id} <ExternalLink className="size-3" />
+            </a>
           )}
           <button
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
             title="Pull in changes made since this review started (r)"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            className="-mr-1 ml-auto rounded p-1 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
           </button>
         </div>
-        <h1 className="text-sm font-semibold leading-snug">{meta.title}</h1>
-        <p className="font-mono text-xs text-muted-foreground">
-          {meta.headRef} → {meta.baseRef}
+        <h1 className="line-clamp-3 text-[15px] font-semibold leading-snug" title={meta.title}>
+          {meta.title}
+        </h1>
+        <p className="truncate text-xs text-muted-foreground" title={`${meta.headRef} → ${meta.baseRef}`}>
+          {meta.author}
+          <span className="px-1">·</span>
+          <span className="font-mono">
+            {meta.headRef} → {meta.baseRef}
+          </span>
         </p>
         {scopeSwitch}
         {refreshError ? (
@@ -149,18 +226,31 @@ export function Sidebar({
         ) : (
           refresh && <p className="text-xs text-muted-foreground">{describeRefresh(refresh)}</p>
         )}
+        {required.length > 0 && !groupingPending && (
+          <div className="flex items-center gap-2 pt-1" title="Groups you viewed completely">
+            <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-foreground transition-[width]"
+                style={{ width: `${(reviewedCount / required.length) * 100}%` }}
+              />
+            </div>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {reviewedCount}/{required.length} reviewed
+            </span>
+          </div>
+        )}
       </div>
 
-      <div className="space-y-2 border-b px-2 py-2">
-        <ArchitectReviewButton state={architect} onRun={onRunArchitectReview} />
+      <div className="space-y-1.5 border-b px-2 py-2">
+        <ArchitectReviewRow state={architect} onRun={onRunArchitectReview} />
         {architect.status === "done" && architect.review.stage && (
-          <p className="px-1 text-xs text-muted-foreground" title="Backward compatibility only counts once the product is released">
+          <p className="px-2 text-xs text-muted-foreground" title="Backward compatibility only counts once the product is released">
             {architect.review.stage}
           </p>
         )}
         {architect.status === "done" && architect.review.verdict === "issues" && (
           liveFindings.length === 0 ? (
-            <p className="px-1 text-xs text-muted-foreground">All findings handled.</p>
+            <p className="px-2 text-xs text-muted-foreground">All findings handled.</p>
           ) : (
             <div className="space-y-1.5">
               {liveFindings.map((f) => (
@@ -241,45 +331,28 @@ export function Sidebar({
                 Grouping with Claude…
               </div>
             )}
-            {sections.map((s, i) => {
-              const isReviewed = reviewed.has(i);
-              return (
+            {required.length > 0 && optional.length > 0 && (
+              <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Review
+              </div>
+            )}
+            {required.map(row)}
+            {optional.length > 0 && (
+              <>
                 <button
-                  key={`${s.title}-${i}`}
-                  onClick={() => onSelect(i)}
-                  className={cn(
-                    "mb-1 w-full rounded-md px-3 py-2 text-left transition-colors",
-                    i === active && !overview ? "bg-muted" : "hover:bg-muted/60",
-                    isReviewed && (i !== active || overview) && "opacity-50",
-                  )}
+                  type="button"
+                  onClick={() => setOptionalOpen(!showOptional)}
+                  className="flex w-full items-center gap-1 px-3 pb-1 pt-3 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
                 >
-                  <div className="flex items-center gap-2">
-                    <Badge variant={s.importance}>{s.importance}</Badge>
-                    <div className="ml-auto flex items-center gap-1.5">
-                      {existingCounts[i]! > 0 && (
-                        <span className="flex items-center gap-0.5 text-xs text-muted-foreground">
-                          <MessageSquare className="size-3" />
-                          {existingCounts[i]}
-                        </span>
-                      )}
-                      {counts[i]! > 0 && <Badge variant="outline">{counts[i]}</Badge>}
-                      {isReviewed && <CheckCircle2 className="size-3.5 text-emerald-600" />}
-                    </div>
-                  </div>
-                  <div
-                    className={cn(
-                      "mt-1 truncate text-sm font-medium",
-                      isReviewed && "line-through",
-                    )}
-                  >
-                    {s.title}
-                  </div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {s.hunks.length} hunk{s.hunks.length === 1 ? "" : "s"}
-                  </div>
+                  {showOptional ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  Optional · {optional.length}
+                  <span className="ml-auto font-normal normal-case tracking-normal">
+                    {skimmed > 0 ? `${skimmed} skimmed` : "skim if needed"}
+                  </span>
                 </button>
-              );
-            })}
+                {showOptional && optional.map(row)}
+              </>
+            )}
           </>
         )}
       </nav>
@@ -346,7 +419,7 @@ function FindingRow({
   );
 }
 
-function ArchitectReviewButton({
+function ArchitectReviewRow({
   state,
   onRun,
 }: {
@@ -380,13 +453,14 @@ function ArchitectReviewButton({
   if (state.status === "done") {
     const clean = state.review.verdict === "clean";
     return (
-      <div className="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-sm">
+      <div className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-sm">
         {clean ? (
           <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
         ) : (
           <Sparkles className="size-4 shrink-0 text-muted-foreground" />
         )}
-        <span className={cn("truncate", clean && "text-emerald-700")}>
+        <span className={cn("min-w-0 truncate", clean && "text-emerald-700")} title={state.review.summary}>
+          <span className="text-muted-foreground">Claude · </span>
           {clean ? "No issues found" : state.review.summary}
         </span>
         <Button

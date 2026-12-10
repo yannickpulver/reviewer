@@ -14,7 +14,7 @@ back as a single review via `gh` / `glab`.
 
 ## Non-goals (YAGNI)
 
-- No cloud deployment, no database, no accounts, no persistence across runs.
+- No cloud deployment, no database, no accounts. Only drafts and viewed hunks persist across runs (a JSON file per PR/MR).
 - No multi-user / collaboration.
 - No local-git-ref reviewing (PR/MR only, for now).
 - No group-level comments (inline line comments only, for now).
@@ -50,8 +50,8 @@ comment submission. Closing it (Ctrl-C) discards all state.
   only (not exposed on the LAN).
 - Claude runs through the local `claude` CLI (existing logged-in instance). No
   separate cloud service of ours.
-- No database, no persistence: the grouped review lives in process memory; comments
-  are drafted in the browser tab until Submit.
+- No database: the grouped review lives in process memory. Drafts and viewed
+  hunks are saved as one JSON file per PR/MR under `~/.local/state/reviewer/`.
 - The only outbound network calls are `gh`/`glab` fetching the diff and posting the
   review back to GitHub/GitLab — the same calls the user already makes by hand.
 

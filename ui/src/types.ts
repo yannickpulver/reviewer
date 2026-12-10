@@ -48,6 +48,10 @@ export interface Group {
   title: string;
   importance: Importance;
   summary: string;
+  /** Why the group is only worth a skim ("Lockfile", "Rename only"); it doesn't count towards progress. */
+  optional?: string;
+  /** One or two concrete things to check. */
+  checks?: string[];
   hunks: string[];
 }
 
@@ -194,6 +198,16 @@ export interface QueueEntry {
   submitted?: string;
   /** Whether it can be merged, once the review is ready; absent for merged or closed ones. */
   verdict?: MergeLevel;
+  /** Changed lines to read (`must`) and to skim (`optional`), once grouped. */
+  size?: { must: number; optional: number };
+}
+
+/** GET/PUT /state: drafts and viewed hunks, kept on disk between runs. */
+export interface SavedReview {
+  comments: ReviewComment[];
+  /** Content hashes of viewed hunks (see `hunkHash`). */
+  viewed: string[];
+  summary: string;
 }
 
 export interface BuildingState {

@@ -6,6 +6,7 @@ import {
   reconcileGrouping,
   sortByImportance,
 } from "./grouping.js";
+import { applyReviewPolicy } from "./policy.js";
 import type { Grouping } from "./types.js";
 
 /** Target prompt size per Claude call, in characters (~chars/4 tokens → ~100k tokens). */
@@ -58,9 +59,9 @@ export async function groupDiff(
         return reconcileGrouping(raw, batch.flatMap((s) => s.refs));
       }),
     );
-    return sortByImportance(mergeGroupings(parts));
+    return applyReviewPolicy(sortByImportance(mergeGroupings(parts)), diff.files);
   } catch {
-    return fallbackGrouping(diff);
+    return applyReviewPolicy(fallbackGrouping(diff), diff.files);
   }
 }
 
@@ -150,10 +151,12 @@ Rules:
 - Every hunk should go in exactly one group.
 - importance is one of: "high", "medium", "low".
 - summary: one sentence on what the group changes and why it matters.
+- optional: ONLY for low-signal groups a reviewer may skip or skim (lockfiles, dependency bumps, generated code, pure renames/moves, formatting, copy/string tweaks). A 1-3 word reason, e.g. "Lockfile", "Rename only", "Copy", "Formatting". Omit it for anything with logic, config, security, data or build changes.
+- checks: for every non-optional group, 1-2 short, concrete things the reviewer should verify (e.g. "Eviction runs off the main thread"). Omit for optional groups.
 - Respond with ONLY a JSON object, no prose, no code fences.
 
 JSON shape:
-{"groups":[{"title":"...","importance":"high|medium|low","summary":"...","hunks":["file:Hn"]}]}
+{"groups":[{"title":"...","importance":"high|medium|low","summary":"...","optional":"...","checks":["..."],"hunks":["file:Hn"]}]}
 
 Hunk ids:
 ${refListing}

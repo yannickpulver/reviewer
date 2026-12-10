@@ -12,11 +12,12 @@ import type {
 } from "./types";
 import { ApiContext, createApi } from "./api";
 import { indexHunks, lineKey, remapDrafts, searchFiles } from "./lib/diff";
+import { allViewed, groupFiles, nextOpen, restoreDrafts } from "./lib/review";
 import { suggestedAction } from "./lib/verdict";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Sidebar, type ArchitectState } from "./components/Sidebar";
+import { Sidebar, type ArchitectState, type SectionSize } from "./components/Sidebar";
 import { SectionContent, fileBlockId } from "./components/SectionContent";
 import { SearchContent } from "./components/SearchContent";
 import { Overview } from "./components/Overview";
@@ -43,7 +44,10 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   const [active, setActive] = useState(0);
   // Every review opens on the overview (description + groups) before the first group.
   const [overview, setOverview] = useState(true);
-  const [reviewed, setReviewed] = useState<Set<number>>(new Set());
+  // Content hashes of the hunks you viewed (see hunkHash); kept on disk with the drafts.
+  const [viewed, setViewed] = useState<Set<string>>(new Set());
+  // True once the saved review has been read, so saving can't overwrite it with blanks.
+  const [restored, setRestored] = useState(false);
   const [summary, setSummary] = useState("");
   // The submit action the reviewer chose; until then the merge verdict suggests one.
   const [pickedAction, setPickedAction] = useState<ReviewAction | null>(null);
@@ -76,6 +80,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   // current closure rather than the one from first render.
   const doRefreshRef = useRef<(() => void) | null>(null);
   const markReviewedRef = useRef<(() => void) | null>(null);
+  const toggleTopFileRef = useRef<(() => void) | null>(null);
   // Same trick for the poll loop, which needs the current sections to move the
   // reviewed/active markers onto a freshly grouped payload.
   const applyPayloadRef = useRef<((next: ReviewPayload) => void) | null>(null);
@@ -133,12 +138,14 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!visibleRef.current) return;
-      if (!["r", "/", "m"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!["r", "/", "m", "j", "k", "v"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, [contenteditable=true]")) return;
       e.preventDefault();
       if (e.key === "/") searchRef.current?.focus();
       else if (e.key === "m") markReviewedRef.current?.();
+      else if (e.key === "j" || e.key === "k") jumpHunk(scrollRef.current, e.key === "j" ? 1 : -1);
+      else if (e.key === "v") toggleTopFileRef.current?.();
       else doRefreshRef.current?.();
     };
     window.addEventListener("keydown", onKey);
@@ -148,6 +155,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   useEffect(() => {
     doRefreshRef.current = doRefresh;
     markReviewedRef.current = markReviewed;
+    toggleTopFileRef.current = toggleTopFile;
     applyPayloadRef.current = applyPayload;
     visibleRef.current = visible;
   });
@@ -168,6 +176,43 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   );
 
   const index = useMemo(() => (payload ? indexHunks(payload.files) : new Map()), [payload]);
+
+  // Pick up drafts and viewed hunks from an earlier visit (reload, crash, last run).
+  const hasPayload = payload !== null;
+  useEffect(() => {
+    if (!payload || restored) return;
+    let cancelled = false;
+    api
+      .getState()
+      .then((saved) => {
+        if (cancelled) return;
+        const { kept, lost } = restoreDrafts(saved.comments, payload.files);
+        setComments((prev) => ({ ...kept, ...prev }));
+        if (lost.length > 0) setDetached((prev) => [...prev, ...lost]);
+        setViewed((prev) => new Set([...saved.viewed, ...prev]));
+        setSummary((prev) => prev || saved.summary);
+      })
+      .catch(() => {})
+      .finally(() => !cancelled && setRestored(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPayload]);
+
+  // Save shortly after every change. Once submitted, the drafts are on the host.
+  useEffect(() => {
+    if (!restored) return;
+    const timer = setTimeout(() => {
+      api
+        .putState({
+          comments: submitted ? [] : Object.values(comments),
+          viewed: [...viewed],
+          summary: submitted ? "" : summary,
+        })
+        .catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [restored, comments, viewed, summary, submitted]);
 
   const query = search.trim();
   const searchResults = useMemo(
@@ -289,10 +334,25 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
   }
 
   const sections: Group[] = useMemo(() => (payload ? sectionsOf(payload) : []), [payload]);
+  const sectionFiles = useMemo(() => sections.map((s) => groupFiles(s, index)), [sections, index]);
+  const sizes: SectionSize[] = useMemo(
+    () =>
+      sectionFiles.map((files) => ({
+        files: files.length,
+        lines: files.reduce((n, f) => n + f.added + f.removed, 0),
+      })),
+    [sectionFiles],
+  );
+  const done = sectionFiles.map((files) => allViewed(files.flatMap((f) => f.hashes), viewed));
+  // Walking order: required groups first, then the optional ones.
+  const order = [
+    ...sections.flatMap((s, i) => (s.optional ? [] : [i])),
+    ...sections.flatMap((s, i) => (s.optional ? [i] : [])),
+  ];
 
   /**
    * Adopt a new payload (Claude's grouping landing, or a refresh) while keeping
-   * the reviewed/active markers on the sections they belong to.
+   * the active section; viewed state follows the hunks by content.
    */
   function applyPayload(next: ReviewPayload) {
     if (!payload) {
@@ -301,15 +361,13 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     }
     // Nothing new: same diff, still (or no longer) waiting on the same grouping.
     if (next.rev === payload.rev && !next.groupingPending === !payload.groupingPending) return;
-    const marks = remapSections(sections, sectionsOf(next), reviewed, active);
-    setReviewed(marks.reviewed);
-    setActive(marks.active);
+    setActive(remapActive(sections, sectionsOf(next), active));
     setPayload(next);
   }
 
   /**
    * Pull the diff again (local worktree when it is this branch, host otherwise)
-   * and move the review onto it: sections keep their reviewed state by title,
+   * and move the review onto it: viewed state follows unchanged hunks,
    * drafts follow their lines, architect findings re-anchor server-side.
    */
   async function doRefresh() {
@@ -476,24 +534,49 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
     setOverview(false);
   }
 
-  // The "m" shortcut: leave the overview for the first group, or mark the
-  // current group reviewed and move on.
-  function markReviewed() {
-    if (!payload || query || sections.length === 0) return;
-    if (overview) selectSection(0);
-    else toggleReviewed(active);
-  }
+  const isDone = (i: number) => done[i] ?? false;
+  // The first group you haven't finished, required ones first.
+  const startAt = order.find((i) => !isDone(i));
+  const nextAfterActive = nextOpen(order, active, isDone);
 
-  function toggleReviewed(i: number) {
-    const willReview = !reviewed.has(i);
-    setReviewed((prev) => {
+  function toggleViewed(hashes: string[], on: boolean) {
+    setViewed((prev) => {
       const next = new Set(prev);
-      willReview ? next.add(i) : next.delete(i);
+      for (const h of hashes) on ? next.add(h) : next.delete(h);
       return next;
     });
-    // Advance to the next section when marking one reviewed.
-    if (willReview && i + 1 < sections.length) setActive(i + 1);
   }
+
+  /** Mark a whole group viewed and walk on, or unmark it when it was done. */
+  function markDone(i: number) {
+    const hashes = sectionFiles[i]?.flatMap((f) => f.hashes) ?? [];
+    if (isDone(i)) {
+      toggleViewed(hashes, false);
+      return;
+    }
+    toggleViewed(hashes, true);
+    const next = nextOpen(order, i, isDone);
+    if (next !== undefined) setActive(next);
+  }
+
+  // The "m" shortcut: leave the overview for the first open group, or finish
+  // the current group and move on.
+  function markReviewed() {
+    if (!payload || query || sections.length === 0) return;
+    if (overview) selectSection(startAt ?? order[0]!);
+    else markDone(active);
+  }
+
+  /** The "v" shortcut: toggle "viewed" on the file at the top of the view. */
+  function toggleTopFile() {
+    if (overview || query) return;
+    const path = topFile(scrollRef.current);
+    const file = sectionFiles[active]?.find((f) => f.path === path);
+    if (file) toggleViewed(file.hashes, !allViewed(file.hashes, viewed));
+  }
+
+  // Optional groups you leave unviewed, named in the submit dialog.
+  const skippedOptional = sections.filter((s, i) => s.optional && !isDone(i)).length;
 
   return (
     <ApiContext.Provider value={api}>
@@ -502,12 +585,13 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
           meta={payload.meta}
           scopeSwitch={scopeSwitch}
           sections={sections}
+          sizes={sizes}
           groupingPending={!!payload.groupingPending}
           verdict={verdict}
           active={active}
           counts={counts}
           existingCounts={existingCounts}
-          reviewed={reviewed}
+          done={done}
           onSelect={selectSection}
           overview={overview}
           onShowOverview={() => setOverview(true)}
@@ -543,10 +627,8 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
               <Overview
                 meta={payload.meta}
                 scopeSwitch={scopeSwitch}
-                sections={sections}
-                groupingPending={!!payload.groupingPending}
-                reviewed={reviewed}
-                onSelect={selectSection}
+                onStart={sections.length > 0 ? () => selectSection(startAt ?? order[0]!) : undefined}
+                startLabel={viewed.size > 0 ? "Continue review" : "Start review"}
                 ticket={ticket}
                 onRunTicketCheck={runTicketCheck}
                 onJump={jumpToLine}
@@ -554,15 +636,19 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
               />
             ) : current ? (
               <SectionContent
+                key={`${active}-${current.title}`}
                 section={current}
+                files={sectionFiles[active] ?? []}
                 meta={payload.meta}
-                index={index}
                 comments={commentsApi}
                 existing={existingLookup}
                 architect={architectApi}
                 reactionsSupported={payload.reactionsSupported}
-                reviewed={reviewed.has(active)}
-                onToggleReviewed={() => toggleReviewed(active)}
+                viewed={viewed}
+                onToggleViewed={toggleViewed}
+                done={isDone(active)}
+                onDone={() => markDone(active)}
+                nextTitle={nextAfterActive !== undefined ? sections[nextAfterActive]?.title : undefined}
               />
             ) : (
               <p className="text-muted-foreground">No changes.</p>
@@ -586,6 +672,7 @@ export function Review({ slot, visible, onSubmitted, onNext }: ReviewProps) {
         {confirming && (
           <ConfirmDialog
             count={commentList.length}
+            skippedOptional={skippedOptional}
             summary={summary}
             setSummary={setSummary}
             action={action}
@@ -643,7 +730,7 @@ function SubmitBar({
               {detached > 0 && (
                 <span className="text-amber-600">
                   {" "}
-                  · {detached} lost its line after a refresh
+                  · {detached} draft{detached === 1 ? "" : "s"} lost {detached === 1 ? "its" : "their"} line
                 </span>
               )}
             </span>
@@ -679,6 +766,7 @@ const ACTIONS: { value: ReviewAction; label: string; hint: string }[] = [
 
 function ConfirmDialog({
   count,
+  skippedOptional,
   summary,
   setSummary,
   action,
@@ -689,6 +777,8 @@ function ConfirmDialog({
   onCancel,
 }: {
   count: number;
+  /** Optional groups left unviewed; fine, but you should know. */
+  skippedOptional: number;
   summary: string;
   setSummary: (s: string) => void;
   action: ReviewAction;
@@ -707,6 +797,8 @@ function ConfirmDialog({
         <h2 className="text-lg font-semibold">Submit review</h2>
         <p className="text-sm text-muted-foreground">
           {count} inline comment{count === 1 ? "" : "s"} will be posted as a single review.
+          {skippedOptional > 0 &&
+            ` ${skippedOptional} optional group${skippedOptional === 1 ? "" : "s"} not viewed.`}
         </p>
 
         <div className="space-y-1.5">
@@ -768,19 +860,35 @@ function BuildingPanel({ state }: { state: BuildingState }) {
   );
 }
 
-/** Move the reviewed/active markers onto a new set of sections, matching by title. */
-function remapSections(
-  prev: Group[],
-  next: Group[],
-  reviewed: Set<number>,
-  active: number,
-): { reviewed: Set<number>; active: number } {
-  const reviewedTitles = new Set([...reviewed].map((i) => prev[i]?.title).filter(Boolean));
-  const nextActive = next.findIndex((s) => s.title === prev[active]?.title);
-  return {
-    reviewed: new Set(next.flatMap((s, i) => (reviewedTitles.has(s.title) ? [i] : []))),
-    active: nextActive >= 0 ? nextActive : 0,
-  };
+/** Keep the same section open on a new set of sections, matching by title. */
+function remapActive(prev: Group[], next: Group[], active: number): number {
+  const i = next.findIndex((s) => s.title === prev[active]?.title);
+  return i >= 0 ? i : 0;
+}
+
+/** Offset below the sticky group header when looking for "the top" of the view. */
+const HEADER_OFFSET = 120;
+
+/** Scroll the next (1) or previous (-1) hunk to just below the sticky header. */
+function jumpHunk(container: HTMLElement | null, dir: 1 | -1) {
+  if (!container) return;
+  const top = container.getBoundingClientRect().top + HEADER_OFFSET;
+  const hunks = [...container.querySelectorAll<HTMLElement>("[data-hunk]")];
+  const target =
+    dir === 1
+      ? hunks.find((h) => h.getBoundingClientRect().top > top + 4)
+      : [...hunks].reverse().find((h) => h.getBoundingClientRect().top < top - 4);
+  if (!target) return;
+  container.scrollBy({ top: target.getBoundingClientRect().top - top, behavior: "smooth" });
+}
+
+/** Path of the file block at the top of the view, below the sticky header. */
+function topFile(container: HTMLElement | null): string | undefined {
+  if (!container) return undefined;
+  const top = container.getBoundingClientRect().top + HEADER_OFFSET;
+  const blocks = [...container.querySelectorAll<HTMLElement>("[data-file]")];
+  const hit = blocks.find((b) => b.getBoundingClientRect().bottom > top) ?? blocks[0];
+  return hit?.dataset.file;
 }
 
 /** Sidebar sections: the groups, plus a trailing catch-all for ungrouped hunks. */
