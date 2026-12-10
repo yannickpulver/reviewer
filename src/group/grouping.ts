@@ -31,10 +31,16 @@ export function reconcileGrouping(raw: unknown, knownRefs: string[]): Grouping {
       }
     }
     if (hunks.length === 0) continue; // skip empty/hallucinated groups
+    const optional = typeof gg.optional === "string" ? gg.optional.trim() : "";
+    const checks = Array.isArray(gg.checks)
+      ? gg.checks.filter((c): c is string => typeof c === "string" && c.trim() !== "").map((c) => c.trim()).slice(0, 3)
+      : [];
     groups.push({
       title: typeof gg.title === "string" && gg.title.trim() ? gg.title.trim() : "Changes",
       importance: isImportance(gg.importance) ? gg.importance : "medium",
       summary: typeof gg.summary === "string" ? gg.summary.trim() : "",
+      ...(optional ? { optional } : {}),
+      ...(checks.length ? { checks } : {}),
       hunks,
     });
   }
@@ -64,8 +70,11 @@ export function mergeGroupings(parts: Grouping[]): Grouping {
         if (g.summary && !existing.summary.includes(g.summary)) {
           existing.summary = existing.summary ? `${existing.summary} ${g.summary}` : g.summary;
         }
+        // Optional only while every part agrees; checks add up.
+        if (!g.optional) delete existing.optional;
+        if (g.checks) existing.checks = [...new Set([...(existing.checks ?? []), ...g.checks])];
       } else {
-        byTitle.set(key, { ...g, hunks: [...g.hunks] });
+        byTitle.set(key, { ...g, hunks: [...g.hunks], ...(g.checks ? { checks: [...g.checks] } : {}) });
         order.push(key);
       }
     }
@@ -75,11 +84,10 @@ export function mergeGroupings(parts: Grouping[]): Grouping {
   return { groups: order.map((k) => byTitle.get(k)!), ungrouped };
 }
 
-/** Sort groups high→low importance, preserving order within a tier. */
+/** Sort required groups high→low importance, optional ones last; order within a tier kept. */
 export function sortByImportance(grouping: Grouping): Grouping {
-  const groups = [...grouping.groups].sort(
-    (a, b) => IMPORTANCE_RANK[b.importance] - IMPORTANCE_RANK[a.importance],
-  );
+  const rank = (g: Group) => (g.optional ? -1 : IMPORTANCE_RANK[g.importance]);
+  const groups = [...grouping.groups].sort((a, b) => rank(b) - rank(a));
   return { groups, ungrouped: grouping.ungrouped };
 }
 

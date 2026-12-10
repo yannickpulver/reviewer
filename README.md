@@ -75,11 +75,34 @@ Options:
 | `--no-open`  | Don't open the browser automatically         |
 | `-h`         | Help                                         |
 
-In the browser: each review opens on an **Overview** with the PR/MR description,
-including its images (loaded through `gh`/`glab`, so private attachments work),
-and the list of groups. Pick a group from the sidebar to view its diff in the main
-panel. Press `m` to mark the current group as reviewed and move to the next one
-(on the overview, `m` starts with the first group).
+In the browser: each review opens on an **Overview** with the merge verdict and
+the PR/MR description, including its images (loaded through `gh`/`glab`, so
+private attachments work). The groups live in the sidebar:
+
+- **Review**: the groups you have to read. The progress bar counts only these.
+- **Optional**: lockfiles, snapshots, generated code, renames, copy. Folded away;
+  open one only if you want to.
+
+Lockfiles, snapshots and generated files are recognised by path, whatever Claude
+says. A group that touches CI, migrations, permissions, build config or auth is
+never optional, even when it is tiny.
+
+Each group shows **What to check** (one or two points from Claude) and its files.
+Tick a file as viewed, or press **Done** (`m`) to tick the whole group and jump to
+the next one. Viewed is stored per hunk content: after a refresh or a new push,
+only the hunks that changed open again.
+
+| Key | Action |
+|-----|--------|
+| `m` | Done with this group, go to the next (on the overview: start) |
+| `j` / `k` | Next / previous hunk |
+| `v` | Toggle viewed on the file at the top |
+| `r` | Refresh |
+| `/` | Search |
+
+Drafts, viewed hunks and the summary are saved on disk per PR/MR
+(`~/.local/state/reviewer/reviews/`), so a reload, a crash or the next run picks
+up where you left off. After you submit, the drafts are cleared; viewed stays.
 
 Reviewed this PR before? A switch in the sidebar shows only what's new since
 your last review: the hunks that weren't in the PR's diff back then, so a merge
@@ -121,9 +144,10 @@ The submit dialog starts on the matching action: **Approve** when ready,
 ### Jira ticket check
 
 If the branch name, title or description names a Jira ticket (`IES-1234`), the
-Overview shows its acceptance criteria next to the diff: **met**, **partly**,
-**missing**, or **later**. Click a criterion's file link to jump to the code
-that covers it.
+Overview shows its acceptance criteria in the **Acceptance** card next to the
+description: **met**, **partly**, **missing**, or **later**. Each criterion
+carries its evidence: a chip with the line that covers it (click to jump) and,
+after a phone test, the device and the screenshots of the steps that checked it.
 
 ```
 branch / title / description ─▶ IES-1234 ─▶ acli: ticket + parent story + its subtasks
@@ -143,13 +167,14 @@ Needs the [Atlassian CLI](https://developer.atlassian.com/cloud/acli/), logged i
 
 ### Phone test (Android and iOS)
 
-Started inside a checkout of an app repo, the Overview offers **Test on
-Android** and **Test on iOS** (whichever the repo has). Claude builds the PR's
+Started inside a checkout of an app repo, the Acceptance card offers **Test on
+device ▾** with Android and iOS (whichever the repo has). Claude builds the PR's
 app, installs it on the running emulator, phone or simulator, clicks through
 what the PR and its ticket change, and takes a screenshot of each check. The
 screenshots show up while it works; at the end each one carries **ok**,
-**issue** or **blocked** and one sentence. Click one to see it large (← / → to
-flip through).
+**issue** or **blocked** and one sentence, and sits under the criterion it
+checked. Steps without a criterion are listed under **Also tested**. Click a
+screenshot to see it large (← / → to flip through).
 
 ```
 device ─▶ worktree at the PR head ─▶ claude -p (Bash, Read)
@@ -197,9 +222,10 @@ cached data or old app versions, only counts once the product is released.
 ### Reviewing a queue
 
 `reviewer --queue` (or `a` in the picker) opens every open PR/MR that requests
-your review on one page. A bar on top lists them. The first one shows up right
+your review on one page. A column on the left lists them, with the merge verdict
+(Ready, Notes, Blocked) and how many lines there are to read and to skim. Fold
+it down to the PR numbers when you need the width. The first one shows up right
 away, and the next ones fetch and group in the background while you review.
-A dot per PR/MR shows its merge verdict: green, amber or red.
 After submitting, **Next review** jumps to the next one still waiting.
 Stacked PRs/MRs come bottom-first, with the ones built on top right after.
 Drafts stay put when you switch between PRs.

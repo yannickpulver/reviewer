@@ -306,6 +306,7 @@ function HunkRows({
       {hunk.lines.map((line, i) => (
         <LineRow
           key={i}
+          first={i === 0}
           path={path}
           line={line}
           html={htmlLines[i] ?? ""}
@@ -325,6 +326,7 @@ function HunkRows({
 }
 
 function LineRow({
+  first,
   path,
   line,
   html,
@@ -338,6 +340,8 @@ function LineRow({
   architect,
   reactionsSupported,
 }: {
+  /** First line of its hunk: the target of the j/k shortcuts. */
+  first: boolean;
   path: string;
   line: DiffLine;
   html: string;
@@ -372,6 +376,7 @@ function LineRow({
       <tr
         className={rowBg}
         data-line={key ?? undefined}
+        data-hunk={first ? "" : undefined}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
