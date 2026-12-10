@@ -121,6 +121,13 @@ describe("appPlatforms", () => {
     expect(appPlatforms(repo(["iosApp/Project.swift"]))).toEqual(["ios"]);
   });
 
+  it("finds the apps of a monorepo two folders down", () => {
+    expect(appPlatforms(repo(["backend/Program.cs", "app/settings.gradle.kts", "app/iosApp/Project.swift"]))).toEqual([
+      "android",
+      "ios",
+    ]);
+  });
+
   it("finds nothing in a web repo", () => {
     expect(appPlatforms(repo(["package.json", "src/index.ts"]))).toEqual([]);
   });

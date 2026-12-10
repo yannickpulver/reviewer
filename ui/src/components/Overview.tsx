@@ -3,12 +3,11 @@ import type { MergeVerdict, PullMeta } from "@/types";
 import { useApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { cleanDescription, descriptionUrl } from "@/lib/links";
-import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown";
 import { MergeVerdictBanner } from "./MergeVerdict";
 import { Acceptance } from "./Acceptance";
 import { usePhoneTest } from "./PhoneTest";
-import { ticketVisible, type AcState } from "./TicketCheck";
+import type { AcState } from "./TicketCheck";
 
 interface Props {
   meta: PullMeta;
@@ -39,8 +38,6 @@ export function Overview({
   const api = useApi();
   const description = cleanDescription(meta.description).trim();
   const phone = usePhoneTest();
-  const showPhone = (phone.state?.runs.length ?? 0) > 0;
-  const side = ticketVisible(ticket) || showPhone;
 
   return (
     <div className="space-y-6">
@@ -76,35 +73,23 @@ export function Overview({
 
       {verdict && <MergeVerdictBanner verdict={verdict} onJump={onJump} />}
 
-      {/* Wide: description on the left, the ticket beside it. Narrow: stacked. */}
-      <div className="@container">
-        <div
-          className={cn(
-            "grid items-start gap-6",
-            side && "@5xl:grid-cols-[minmax(0,1fr)_28rem] @5xl:gap-x-10",
-          )}
+      {description ? (
+        <Markdown
+          html
+          className="min-w-0 max-w-4xl text-sm"
+          imageSrc={(src) => api.imageUrl(descriptionUrl(meta, src))}
+          linkHref={(href) => (href.startsWith("#") ? href : descriptionUrl(meta, href))}
         >
-          {description ? (
-            <Markdown
-              html
-              className="min-w-0 max-w-4xl text-sm"
-              imageSrc={(src) => api.imageUrl(descriptionUrl(meta, src))}
-              linkHref={(href) => (href.startsWith("#") ? href : descriptionUrl(meta, href))}
-            >
-              {description}
-            </Markdown>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {meta.host === "local" ? "Local branch — no description." : "No description provided."}
-            </p>
-          )}
+          {description}
+        </Markdown>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {meta.host === "local" ? "Local branch — no description." : "No description provided."}
+        </p>
+      )}
 
-          {side && (
-            <div className="max-w-4xl @5xl:col-start-2 @5xl:row-start-1 @5xl:max-w-none">
-              <Acceptance ticket={ticket} onRunTicket={onRunTicketCheck} phone={phone} onJump={onJump} />
-            </div>
-          )}
-        </div>
+      <div className="max-w-4xl">
+        <Acceptance ticket={ticket} onRunTicket={onRunTicketCheck} phone={phone} onJump={onJump} />
       </div>
     </div>
   );
