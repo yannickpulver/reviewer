@@ -34,6 +34,7 @@ reviewer 42
 - [`gh`](https://cli.github.com/) and/or [`glab`](https://gitlab.com/gitlab-org/cli),
   installed and authenticated
 - [`claude`](https://claude.com/claude-code) CLI, logged in
+- For the phone test (optional): `adb` for Android; Xcode and [`maestro`](https://maestro.dev) for iOS
 
 ## Install
 
@@ -139,6 +140,40 @@ the gap up itself, e.g. which screens open a sheet and which role sees them.
 
 Needs the [Atlassian CLI](https://developer.atlassian.com/cloud/acli/), logged in
 (`acli jira auth login`). Without it the section stays hidden.
+
+### Phone test (Android and iOS)
+
+Started inside a checkout of an app repo, the Overview offers **Test on
+Android** and **Test on iOS** (whichever the repo has). Claude builds the PR's
+app, installs it on the running emulator, phone or simulator, clicks through
+what the PR and its ticket change, and takes a screenshot of each check. The
+screenshots show up while it works; at the end each one carries **ok**,
+**issue** or **blocked** and one sentence. Click one to see it large (← / → to
+flip through).
+
+```
+device ─▶ worktree at the PR head ─▶ claude -p (Bash, Read)
+                                       ├─ build + install
+                                       ├─ look, tap, type, screenshot
+                                       └─ steps {title, status, note, shot}
+```
+
+| | Android | iOS |
+|---|---|---|
+| Device | first ready device in `adb devices` | first booted simulator |
+| Build | `./gradlew :<app>:install<DevDebug>` | `xcodebuild` (Tuist: `tuist generate` first), `simctl install` |
+| Look and tap | `uiautomator dump`, `input tap` | [`maestro`](https://maestro.dev) `hierarchy`, `tapOn` |
+| Screenshot | `screencap` | `simctl io screenshot` |
+
+Both platforms can run at the same time; one device runs one test at a time.
+The build runs in a temporary worktree at the PR head, unless your checkout is
+already there. Gitignored files the build needs (`local.properties`,
+`google-services.json`) Claude copies from your checkout. Test accounts it
+looks for in README, `CLAUDE.md` and `.env.example`; without one, the checks
+behind the login are **blocked**.
+
+Claude gets an unrestricted shell for this, so only start it on PRs whose code
+you'd build yourself.
 
 ### Claude review and project conventions
 

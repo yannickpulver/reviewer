@@ -7,6 +7,7 @@ import { cleanDescription, descriptionUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown";
 import { MergeVerdictBanner } from "./MergeVerdict";
+import { PhoneTestPanel, usePhoneTest } from "./PhoneTest";
 import { TicketCheck, ticketVisible, type AcState } from "./TicketCheck";
 
 interface Props {
@@ -39,6 +40,9 @@ export function Overview({
 }: Props) {
   const api = useApi();
   const description = cleanDescription(meta.description).trim();
+  const phone = usePhoneTest();
+  const showPhone = (phone.state?.runs.length ?? 0) > 0;
+  const side = ticketVisible(ticket) || showPhone;
 
   return (
     <div className="space-y-6">
@@ -79,7 +83,7 @@ export function Overview({
         <div
           className={cn(
             "grid items-start gap-6",
-            ticketVisible(ticket) && "@5xl:grid-cols-[minmax(0,1fr)_28rem] @5xl:grid-rows-[auto_1fr] @5xl:gap-x-10",
+            side && "@5xl:grid-cols-[minmax(0,1fr)_28rem] @5xl:grid-rows-[auto_1fr] @5xl:gap-x-10",
           )}
         >
           {description ? (
@@ -97,9 +101,12 @@ export function Overview({
             </p>
           )}
 
-          {ticketVisible(ticket) && (
-            <div className="max-w-4xl @5xl:col-start-2 @5xl:row-span-2 @5xl:row-start-1 @5xl:max-w-none">
+          {side && (
+            <div className="max-w-4xl space-y-6 @5xl:col-start-2 @5xl:row-span-2 @5xl:row-start-1 @5xl:max-w-none">
               <TicketCheck state={ticket} onRun={onRunTicketCheck} onJump={onJump} />
+              {showPhone && (
+                <PhoneTestPanel runs={phone.state!.runs} startError={phone.startError} onStart={phone.start} />
+              )}
             </div>
           )}
 

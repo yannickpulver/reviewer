@@ -10,6 +10,7 @@ import type {
 import type { RefreshSource } from "../refresh/localDiff.js";
 import type { LineMap } from "../refresh/remap.js";
 import type { MergeLevel, MergeVerdict } from "../review/mergeVerdict.js";
+import type { PhoneTest, Platform } from "../review/phoneTest.js";
 
 /** Everything the UI needs to render a review. Sent by GET /api/review. */
 export interface ReviewPayload {
@@ -145,4 +146,26 @@ export interface QueueEntry {
   submitted?: string;
   /** Whether it can be merged, once the review is ready; absent for merged or closed ones. */
   verdict?: MergeLevel;
+}
+
+/** One platform's phone test: the app clicked through on a device, with screenshots. */
+export interface PhoneRun {
+  platform: Platform;
+  status: "idle" | "running" | "done" | "failed";
+  /** Bumped per run; screenshot URLs carry it so a rerun doesn't show cached images. */
+  run: number;
+  /** While running: what's happening now. */
+  phase?: string;
+  /** Screenshot names so far, served by GET /phone-test/<platform>/shot/<name>. */
+  shots: string[];
+  result?: PhoneTest;
+  error?: string;
+}
+
+/**
+ * GET /phone-test, POST /phone-test?platform=: one entry per platform the
+ * checkout has an app for (or that ran). Empty outside a checkout of the repo.
+ */
+export interface PhoneTestResponse {
+  runs: PhoneRun[];
 }

@@ -302,3 +302,39 @@ export interface AcCheck {
   summary: string;
   criteria: AcCriterion[];
 }
+
+/** ok: works as described · issue: reachable, but wrong · blocked: couldn't get there. */
+export type PhoneStepStatus = "ok" | "issue" | "blocked";
+
+export interface PhoneStep {
+  title: string;
+  status: PhoneStepStatus;
+  note: string;
+  /** Screenshot name, served by GET /phone-test/shot/<name>. */
+  shot?: string;
+  ac?: string;
+}
+
+export interface PhoneTest {
+  device: string;
+  summary: string;
+  steps: PhoneStep[];
+}
+
+export type Platform = "android" | "ios";
+
+/** One platform's phone test. */
+export interface PhoneRun {
+  platform: Platform;
+  status: "idle" | "running" | "done" | "failed";
+  run: number;
+  phase?: string;
+  shots: string[];
+  result?: PhoneTest;
+  error?: string;
+}
+
+/** GET /phone-test, POST /phone-test?platform=: one entry per platform the checkout has an app for. */
+export interface PhoneTestResponse {
+  runs: PhoneRun[];
+}
