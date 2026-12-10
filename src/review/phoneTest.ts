@@ -212,26 +212,32 @@ export async function readStatus(runDir: string): Promise<string | undefined> {
 
 /**
  * The platforms the checkout has an app for: Gradle settings for Android, an
- * Xcode project, workspace or Tuist manifest for iOS (at the root or one folder down).
+ * Xcode project, workspace or Tuist manifest for iOS. Up to two folders down,
+ * for monorepos that keep the app in e.g. `app/` and `app/iosApp/`.
  */
 export function appPlatforms(root: string): Platform[] {
-  const out: Platform[] = [];
-  if (["settings.gradle.kts", "settings.gradle"].some((f) => existsSync(join(root, f)))) out.push("android");
+  const isAndroid = (name: string) => name === "settings.gradle.kts" || name === "settings.gradle";
   const isIos = (name: string) => /\.(xcodeproj|xcworkspace)$/.test(name) || name === "Project.swift";
-  const list = (dir: string) => {
+  const skip = new Set(["node_modules", "build", "DerivedData", "Pods"]);
+  const names: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let entries;
     try {
-      return readdirSync(dir, { withFileTypes: true });
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      return [];
+      return;
+    }
+    for (const e of entries) {
+      names.push(e.name);
+      if (depth < 2 && e.isDirectory() && !e.name.startsWith(".") && !skip.has(e.name) && !isIos(e.name)) {
+        walk(join(dir, e.name), depth + 1);
+      }
     }
   };
-  const top = list(root);
-  const ios =
-    top.some((e) => isIos(e.name)) ||
-    top
-      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "build")
-      .some((e) => list(join(root, e.name)).some((c) => isIos(c.name)));
-  if (ios) out.push("ios");
+  walk(root, 0);
+  const out: Platform[] = [];
+  if (names.some(isAndroid)) out.push("android");
+  if (names.some(isIos)) out.push("ios");
   return out;
 }
 
@@ -297,7 +303,7 @@ function platformSteps(platform: Platform, device: Device, shots: string, runDir
   if (platform === "android") {
     return {
       setup: `- Device: ${device.label}. Run \`export ANDROID_SERIAL=${device.serial}\` in every shell call that uses adb or gradle.`,
-      build: `1. Find the app module (plugin \`com.android.application\`) and its debug variant. With flavors, pick the one meant for development or staging. Build and install it with \`./gradlew :<module>:install<Variant>\`. If the build fails twice, stop and report it.
+      build: `1. Find the Gradle build (\`settings.gradle.kts\`, possibly in a subfolder such as \`app/\`; run \`./gradlew\` from there), the app module (plugin \`com.android.application\`) and its debug variant. With flavors, pick the one meant for development or staging. Build and install it with \`./gradlew :<module>:install<Variant>\`. If the build fails twice, stop and report it.
 2. Launch the app (\`adb shell monkey -p <applicationId> -c android.intent.category.LAUNCHER 1\`).`,
       drive: `4. Drive the app with adb:
    - Screen content and bounds: \`adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb exec-out cat /sdcard/ui.xml\`. Tap the center of an element's bounds: \`adb shell input tap X Y\`. Also \`input text\`, \`input swipe\`, \`input keyevent KEYCODE_BACK\`. If the dump fails while the app animates, retry.
