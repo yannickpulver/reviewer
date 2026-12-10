@@ -17,6 +17,8 @@ interface Props {
   onRunTicket: (force?: boolean) => void;
   phone: ReturnType<typeof usePhoneTest>;
   onJump: (path: string, line: number) => void;
+  /** The PR/MR head, to flag runs that tested an older commit. */
+  headSha: string;
 }
 
 /** Which run's screenshots the lightbox walks through, and where it starts. */
@@ -28,7 +30,7 @@ type Open = { platform: Platform; index: number } | null;
  * started from here and only delivers evidence; steps that check no criterion
  * are listed at the end.
  */
-export function Acceptance({ ticket, onRunTicket, phone, onJump }: Props) {
+export function Acceptance({ ticket, onRunTicket, phone, onJump, headSha }: Props) {
   const api = useApi();
   const runs = phone.state?.runs ?? [];
   const showTicket = ticketVisible(ticket);
@@ -52,7 +54,7 @@ export function Acceptance({ ticket, onRunTicket, phone, onJump }: Props) {
           {runs
             .filter((r) => r.status !== "idle")
             .map((r) => (
-              <RunChip key={r.platform} run={r} />
+              <RunChip key={r.platform} run={r} older={!!r.headSha && r.headSha !== headSha} />
             ))}
           {runs.length > 0 && <DeviceMenu runs={runs} onStart={phone.start} />}
           {showTicket && ticket.status !== "loading" && (
@@ -354,7 +356,7 @@ function LiveRun({
 }
 
 /** "Android ✓ 6 steps" while or after a run, in the card's header. */
-function RunChip({ run }: { run: PhoneRun }) {
+function RunChip({ run, older }: { run: PhoneRun; older: boolean }) {
   const issues = run.result?.steps.filter((s) => s.status !== "ok").length ?? 0;
   const label =
     run.status === "running"
@@ -370,11 +372,18 @@ function RunChip({ run }: { run: PhoneRun }) {
   return (
     <span
       className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
-      title={run.result?.summary ?? run.phase ?? run.error}
+      title={
+        older
+          ? `Tested on ${run.headSha!.slice(0, 7)}, before the latest commits. ${run.result?.summary ?? ""}`.trim()
+          : (run.result?.summary ?? run.phase ?? run.error)
+      }
     >
       <Icon className={cn("size-3", tone, run.status === "running" && "animate-spin")} />
       {PHONE_NAMES[run.platform]}
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-muted-foreground">
+        {label}
+        {older && " · older commit"}
+      </span>
     </span>
   );
 }

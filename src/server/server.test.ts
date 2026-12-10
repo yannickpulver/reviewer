@@ -5,7 +5,10 @@ import { beforeAll, describe, it, expect } from "vitest";
 import type { Grouping } from "../group/types.js";
 import type { Host, MergeSignals } from "../host/types.js";
 import { applyGrouping, queueEntry, reviewSize, startServer } from "./server.js";
-import type { QueueEntry, ReadyState, ReviewPayload, VerdictResponse } from "./payload.js";
+import type { PhoneTestResponse, QueueEntry, ReadyState, ReviewPayload, VerdictResponse } from "./payload.js";
+import { rememberDiff, saveMemory, type Memory } from "../memory/memory.js";
+import type { ArchitectReview } from "../review/architect.js";
+import { reviewKey } from "./store.js";
 import { parseUnifiedDiff } from "../diff/parse.js";
 import type { MergeVerdict } from "../review/mergeVerdict.js";
 
@@ -341,6 +344,8 @@ describe("reviewSize", () => {
   });
 });
 
+const EMPTY = { comments: [], viewed: [], summary: "", adoptedFindings: [], dismissedFindings: [] };
+
 describe("GET/PUT /state", () => {
   it("keeps drafts and viewed hunks on disk, and drops the drafts once submitted", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "reviewer-store-"));
@@ -365,8 +370,14 @@ describe("GET/PUT /state", () => {
 
     const first = await open();
     try {
-      expect(await first.call("GET", "state")).toEqual({ comments: [], viewed: [], summary: "" });
-      const saved = { comments: [{ path: "a.ts", line: 3, body: "nit" }], viewed: ["h1", "h2"], summary: "wip" };
+      expect(await first.call("GET", "state")).toEqual({ ...EMPTY, comments: [], viewed: [], summary: "" });
+      const saved = {
+        comments: [{ path: "a.ts", line: 3, body: "nit" }],
+        viewed: ["h1", "h2"],
+        summary: "wip",
+        adoptedFindings: [0],
+        dismissedFindings: [2],
+      };
       await first.call("PUT", "state", { ...saved, junk: true });
     } finally {
       await first.server.close();
@@ -379,11 +390,63 @@ describe("GET/PUT /state", () => {
         comments: [{ path: "a.ts", line: 3, body: "nit" }],
         viewed: ["h1", "h2"],
         summary: "wip",
+        adoptedFindings: [0],
+        dismissedFindings: [2],
       });
       await second.call("POST", "review", { comments: [], summary: "", action: "approve" });
-      expect(await second.call("GET", "state")).toEqual({ comments: [], viewed: ["h1", "h2"], summary: "" });
+      expect(await second.call("GET", "state")).toEqual({
+        ...EMPTY,
+        viewed: ["h1", "h2"],
+        adoptedFindings: [0],
+        dismissedFindings: [2],
+      });
     } finally {
       await second.server.close();
+    }
+  });
+});
+
+describe("review memory", () => {
+  it("reuses the last run's Claude review and phone test for the same diff, without asking Claude", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "reviewer-memory-"));
+    const diffText = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+    const files = parseUnifiedDiff(diffText).files;
+    const { status: _s, rev: _r, ...payload } = readyState(0, false);
+    const meta = { ...payload.meta, url: "https://pr/7", headSha: "new" };
+    const review: ArchitectReview = {
+      verdict: "issues",
+      summary: "1 important",
+      findings: [{ path: "a.ts", line: 1, severity: "important", comment: "Breaks.", anchored: true }],
+    };
+    const memory: Memory = {
+      diffs: {},
+      phone: { android: { headSha: "old", result: { device: "Pixel", summary: "Works", steps: [] } } },
+    };
+    memory.architect = { diff: rememberDiff(memory, diffText), review };
+    await saveMemory(stateDir, reviewKey(meta), memory);
+
+    const host: Host = {
+      kind: "github",
+      fetch: async () => {
+        throw new Error("not used");
+      },
+      postReview: async () => ({ url: "" }),
+    };
+    const server = await startServer([{ host }], 0, { stateDir });
+    try {
+      const session = server.sessions[0]!;
+      await session.loadMemory(meta);
+      session.setPayload({ ...payload, meta, files }, diffText);
+      await session.startArchitect(diffText, files);
+      const call = (path: string, method = "GET") =>
+        fetch(`${server.url}/api/s/0/${path}`, { method }).then((r) => r.json());
+      expect(await call("architect-review", "POST")).toEqual(review);
+      const phone = (await call("phone-test")) as PhoneTestResponse;
+      expect(phone.runs).toContainEqual(
+        expect.objectContaining({ platform: "android", status: "done", headSha: "old" }),
+      );
+    } finally {
+      await server.close();
     }
   });
 });

@@ -55,11 +55,13 @@ export async function acCheck(
   model?: string,
   repoRoot?: string,
   run: Runner = runCommand,
+  previous?: AcCheck,
 ): Promise<AcCheck | null> {
   const ticket = await findTicket(meta, run);
   if (!ticket) return null;
   const args = repoRoot ? repoArgs(model) : claudeArgs(model);
-  const { stdout } = await run("claude", args, buildPrompt(ticket, meta.title, diffText, !!repoRoot), { cwd: repoRoot });
+  const prompt = buildPrompt(ticket, meta.title, diffText, !!repoRoot, previous);
+  const { stdout } = await run("claude", args, prompt, { cwd: repoRoot });
   const env = JSON.parse(stdout) as { result?: unknown; is_error?: boolean };
   if (env.is_error || typeof env.result !== "string") {
     throw new Error(claudeEnvelopeError(env as { result?: string }));
@@ -148,7 +150,19 @@ Before you mark an AC "partial" or "missing" because something isn't in the diff
 ${VERIFY_IN_REPO}
 `;
 
-function buildPrompt(ticket: Ticket, prTitle: string, diffText: string, withRepo = false): string {
+/** The check from before the latest commits, so this run builds on it. */
+function previousStep(previous: AcCheck): string {
+  const list = previous.criteria
+    .map((c) => `- ${c.id ? `${c.id} ` : ""}[${c.status}] ${c.text} — ${c.note}`)
+    .join("\n");
+  return `
+An earlier check of this PR, before its latest commits, came to this. Keep its criteria, ids and wording; change a status or note only where the diff now shows something else:
+Scope: ${previous.scope}
+${list || "- (no criteria found)"}
+`;
+}
+
+function buildPrompt(ticket: Ticket, prTitle: string, diffText: string, withRepo = false, previous?: AcCheck): string {
   const parent = ticket.parent
     ? `\n\n${issueBlock("Parent story", ticket.parent)}
 
@@ -182,7 +196,7 @@ ${PLAIN_WRITING}
 Output JSON only:
 { "scope": "<one line: what this PR covers and what follows elsewhere>", "summary": "<one line verdict, e.g. '3 of 4 met, dialog text differs'>", "criteria": [{ "id": "...", "text": "...", "status": "...", "note": "...", "path": "...", "line": 0 }] }
 If the ticket has no acceptance criteria, return an empty "criteria" array and say so in "summary".
-
+${previous ? previousStep(previous) : ""}
 Unified diff:
 ${diffText}`;
 }

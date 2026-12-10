@@ -39,8 +39,11 @@ export interface ReviewPayload {
 
 /** What a refresh changed, relative to the review it replaced. */
 export interface RefreshSummary {
-  /** Whether the refreshed diff came from the local worktree or the host. */
-  source: RefreshSource;
+  /**
+   * Whether the refreshed diff came from the local worktree or the host;
+   * "memory" when the review picked up from an earlier run on startup.
+   */
+  source: RefreshSource | "memory";
   /** Local commits not yet in the PR/MR head — inline comments can't be posted while > 0. */
   ahead: number;
   hunksUnchanged: number;
@@ -161,6 +164,8 @@ export interface PhoneRun {
   /** Screenshot names so far, served by GET /phone-test/<platform>/shot/<name>. */
   shots: string[];
   result?: PhoneTest;
+  /** The commit the finished run tested; differs from the PR head after new commits. */
+  headSha?: string;
   error?: string;
 }
 

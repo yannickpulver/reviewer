@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PullMeta, ReviewComment } from "../host/types.js";
 
 /**
@@ -15,9 +15,19 @@ export interface SavedReview {
   viewed: string[];
   /** Draft of the overall review summary. */
   summary: string;
+  /** Claude review findings (indexes) you turned into a draft. */
+  adoptedFindings: number[];
+  /** Claude review findings (indexes) you dismissed. */
+  dismissedFindings: number[];
 }
 
-export const EMPTY_REVIEW: SavedReview = { comments: [], viewed: [], summary: "" };
+export const EMPTY_REVIEW: SavedReview = {
+  comments: [],
+  viewed: [],
+  summary: "",
+  adoptedFindings: [],
+  dismissedFindings: [],
+};
 
 /** `$XDG_STATE_HOME/reviewer/reviews`, `~/.local/state/reviewer/reviews` by default. */
 export function defaultStateDir(): string {
@@ -43,22 +53,32 @@ export function parseSaved(raw: unknown): SavedReview {
       )
     : [];
   const viewed = Array.isArray(o.viewed) ? o.viewed.filter((v): v is string => typeof v === "string") : [];
-  return { comments, viewed, summary: typeof o.summary === "string" ? o.summary : "" };
+  const indexes = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n) && n >= 0) : []);
+  return {
+    comments,
+    viewed,
+    summary: typeof o.summary === "string" ? o.summary : "",
+    adoptedFindings: indexes(o.adoptedFindings),
+    dismissedFindings: indexes(o.dismissedFindings),
+  };
 }
 
 export async function loadReview(dir: string, key: string): Promise<SavedReview> {
   try {
     return parseSaved(JSON.parse(await readFile(join(dir, `${key}.json`), "utf8")));
   } catch {
-    return { ...EMPTY_REVIEW };
+    return parseSaved({});
   }
 }
 
+export function saveReview(dir: string, key: string, review: SavedReview): Promise<void> {
+  return writeJsonAtomic(join(dir, `${key}.json`), review);
+}
+
 /** Write via a temp file and rename, so a crash mid-write never leaves half a file. */
-export async function saveReview(dir: string, key: string, review: SavedReview): Promise<void> {
-  await mkdir(dir, { recursive: true });
-  const file = join(dir, `${key}.json`);
+export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(review, null, 2));
+  await writeFile(tmp, JSON.stringify(value, null, 2));
   await rename(tmp, file);
 }

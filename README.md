@@ -104,6 +104,25 @@ Drafts, viewed hunks and the summary are saved on disk per PR/MR
 (`~/.local/state/reviewer/reviews/`), so a reload, a crash or the next run picks
 up where you left off. After you submit, the drafts are cleared; viewed stays.
 
+### Picking up from the last run
+
+What Claude found is saved next to it: the grouping, the Claude review with the
+findings you adopted or dismissed, the ticket check and the phone test with its
+screenshots. Start `reviewer` on the same PR again and it builds on that
+instead of starting from zero.
+
+```
+same diff     ─▶ everything as it was, no Claude call
+new commits   ─▶ groups carried over, Claude groups only new files
+              ─▶ Claude review looks only at new hunks, old findings stay
+                 (struck through when their line is gone)
+              ─▶ ticket check runs again, starting from the last result
+              ─▶ phone test marked "older commit"
+```
+
+The sidebar says **Picked up from your last run** with what changed since. The
+rerun icons on the Claude review and the ticket check start from scratch.
+
 Reviewed this PR before? A switch in the sidebar shows only what's new since
 your last review: the hunks that weren't in the PR's diff back then, so a merge
 of the base branch doesn't flood the view. Groups and drafts stay as they are,
@@ -191,8 +210,8 @@ device ─▶ worktree at the PR head ─▶ claude -p (Bash, Read)
 | Screenshot | `screencap` | `simctl io screenshot` |
 
 Both platforms can run at the same time; one device runs one test at a time.
-The build runs in a temporary worktree at the PR head, unless your checkout is
-already there. Gitignored files the build needs (`local.properties`,
+The build runs in a worktree at the PR head, unless your checkout is already
+there. The screenshots stay with the review, so the next run still shows them. Gitignored files the build needs (`local.properties`,
 `google-services.json`) Claude copies from your checkout. Test accounts it
 looks for in README, `CLAUDE.md` and `.env.example`; without one, the checks
 behind the login are **blocked**.

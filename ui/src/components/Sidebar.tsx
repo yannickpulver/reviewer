@@ -363,11 +363,13 @@ export function Sidebar({
 /** One line summarising what the last refresh brought in. */
 function describeRefresh(r: RefreshSummary): string {
   const parts: string[] = [
-    r.source === "local"
-      ? r.ahead > 0
-        ? `local worktree, ${r.ahead} unpushed commit${r.ahead === 1 ? "" : "s"}`
-        : "local worktree"
-      : "from host",
+    r.source === "memory"
+      ? "Picked up from your last run"
+      : r.source === "local"
+        ? r.ahead > 0
+          ? `local worktree, ${r.ahead} unpushed commit${r.ahead === 1 ? "" : "s"}`
+          : "local worktree"
+        : "from host",
   ];
   if (r.hunksChanged > 0) parts.push(`${r.hunksChanged} hunk${r.hunksChanged === 1 ? "" : "s"} updated`);
   if (r.hunksNew > 0) parts.push(`${r.hunksNew} new`);
